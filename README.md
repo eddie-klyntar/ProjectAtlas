@@ -352,7 +352,7 @@ ProjectAtlas now recognises declared workspace membership for:
 - **pnpm:** `pnpm-workspace.yaml` package patterns.
 - **Go:** `go.work` `use` paths.
 - **Gradle:** `settings.gradle` and `settings.gradle.kts` `include` declarations.
-- **.NET:** project references inside `.sln` solution files.
+- **.NET:** project references inside `.sln` and `.slnx` solution files.
 - **Python:** uv workspace members in `pyproject.toml`.
 
 A workspace is retained as its own catalogue entry; detected member projects appear separately. Files are still assigned to their nearest detected project root, so workspace membership does not duplicate source counts. Workspace roots expose their member paths, while member profiles identify their parent workspace.
@@ -377,6 +377,17 @@ A workspace is retained as its own catalogue entry; detected member projects app
 - Snapshot schema increments to version 7. Existing snapshots remain readable; the first scan after upgrading rebuilds project discovery metadata once.
 - Regression fixtures cover Cargo, Node.js/pnpm, Go, .NET, Gradle and Python/uv workspaces, Rust/Node/.NET/Gradle/Python project classification, nested Godot tooling, manifestless entry points, loose-source boundaries and unique file totals.
 - Cargo package version: `0.1.10`; user-facing application version: `0.1.6`.
+
+After merging the 0.1.6 release PR, publish the version-matched release with:
+
+```powershell
+git switch main
+git pull origin main
+git tag v0.1.6
+git push origin v0.1.6
+```
+
+The existing Windows Release workflow will test and build the tagged source, then attach the versioned EXE, source ZIP and SHA-256 checksums.
 
 ### Current discovery limitations
 
