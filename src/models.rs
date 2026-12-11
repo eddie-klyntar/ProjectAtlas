@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::themes::ThemeId;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -10,6 +11,8 @@ pub struct ScanRoot {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     pub roots: Vec<ScanRoot>,
+    #[serde(default)]
+    pub theme: ThemeId,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -185,4 +188,9 @@ impl Page {
             Self::About => "Project details, credits, dependencies and licensing.",
         }
     }
+}
+
+#[cfg(test)]mod app_config_tests{use super::*;
+ #[test]fn config_without_theme_defaults_carbon(){let c:AppConfig=serde_json::from_str(r#"{"roots":[]}"#).unwrap();assert_eq!(c.theme,ThemeId::CarbonNight);}
+ #[test]fn theme_choice_persists(){let c=AppConfig{roots:Vec::new(),theme:ThemeId::HighContrastLight};let j=serde_json::to_string(&c).unwrap();assert_eq!(serde_json::from_str::<AppConfig>(&j).unwrap().theme,ThemeId::HighContrastLight);}
 }

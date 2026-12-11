@@ -6,7 +6,7 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 
 ## ProjectAtlas 0.2.0 — Visual overhaul roadmap
 
-**Status: planned beta programme.** Version 0.2.0 will introduce a new visual identity through five deliberate, sequential phases. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
+**Status: staged beta programme.** The Themes phase is introduced in `0.2.0-beta.1`; four further phases progressively complete the 0.2.0 visual overhaul. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
 
 The objective is not to ship a collection of recoloured copies. Every theme must have a recognisable visual identity, every style must have a genuinely different component treatment, and the two systems must work independently.
 
@@ -35,11 +35,11 @@ Themes and Styles are separate settings and separate design-system layers. They 
 
 A selected theme must be usable with any selected style. Changing the theme must not silently change component geometry; changing the style must not replace the active palette. The catalogue should avoid near-duplicates that amount to a small accent-colour or corner-radius adjustment.
 
-### Initial planned catalogue: 20 independent presets
+### Initial planned catalogue: 50 independent presets
 
-The initial 0.2.0 catalogue is planned to contain **10 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
+The initial 0.2.0 catalogue is planned to contain **25 Themes and 25 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
 
-#### Themes — 10 visual identities
+#### Themes — 25 visual identities
 
 | Theme | Visual direction |
 |---|---|
@@ -53,10 +53,25 @@ The initial 0.2.0 catalogue is planned to contain **10 Themes and 10 Styles**. T
 | **Violet Circuit** | Deep plum and indigo foundations with electric-violet and lilac signals. A high-contrast, deliberately chromatic digital identity. |
 | **Solar Brass** | Light sand and pale-gold surfaces, dark bronze text and brass/amber accents. A warm luminous identity, not simply another white theme. |
 | **Signal Red** | Strong neutral black-and-white foundations with confident signal-red emphasis and restrained warning/status colours. A direct, high-contrast identity built around one unmistakable signal colour. |
+| **Midnight Orchid** | Dark plum, muted violet, lavender and soft silver. A sophisticated purple palette with a quieter character than Violet Circuit. |
+| **Verdant Grove** | Forest green, moss, muted sage and warm cream. An earthy green identity with a calm, organic atmosphere. |
+| **Ocean Mist** | Pale blue-grey, deep teal and soft aqua. A light, airy counterpoint to the deeper Deep Current palette. |
+| **Desert Dusk** | Sandstone, burnt terracotta, dark umber and dusty rose. A warm, grounded palette distinct from Ember Forge. |
+| **Sakura Paper** | Blush-white surfaces, muted cherry blossom, dark plum and charcoal. A restrained pink-forward light identity. |
+| **Cobalt Lab** | Technical navy, vivid cobalt, ice blue and clean white. A precise, high-energy laboratory palette. |
+| **Copper Patina** | Oxidised teal, dark bronze, copper and muted turquoise. An industrial palette with a distinctive aged-metal character. |
+| **Monochrome Studio** | Black, white and carefully balanced greys with minimal colour noise. A neutral workspace for users who prefer restraint. |
+| **Retro Amber** | Brown-black foundations, amber signals, warm cream and muted gold. An old-school terminal direction without phosphor green. |
+| **Moss & Stone** | Warm stone, olive, muted moss and parchment. An understated natural neutral palette, separate from forest green. |
+| **Royal Indigo** | Rich indigo, cool lilac, pale silver and deep blue. An elegant, regal palette rather than a cyberpunk treatment. |
+| **Crimson Archive** | Warm ivory, ink, burgundy and archival crimson. A document-inspired light palette with a dramatic red accent. |
+| **Solar Flare** | Dark slate, bright solar yellow, orange and warm white. A high-energy palette that does not rely on red. |
+| **High Contrast Dark** | Near-black surfaces, extremely legible white text, bright yellow focus accents and clear status colours. |
+| **High Contrast Light** | White surfaces, near-black text, strong navy accents and clearly separated interface states. |
 
 Each theme must define a complete, accessible palette, including readable text, disabled states, selections, focus indicators, borders and semantic status colours. The visual identity must remain consistent across every page and control.
 
-#### Styles — 10 component systems
+#### Styles — 25 component systems
 
 | Style | Structural direction |
 |---|---|
@@ -70,6 +85,21 @@ Each theme must define a complete, accessible palette, including readable text, 
 | **Technical Blueprint** | Measured outlines, grid-aware framing, precise dividers and technical annotation areas that make component boundaries explicit. |
 | **Instrument Deck** | Segmented control bays, inset readout areas, dedicated status strips and meter-like housings for data-oriented components. |
 | **Classic Desktop** | Familiar desktop-software conventions, clearly framed panes, conventional control proportions and practical, predictable component geometry. |
+| **Monolithic Grid** | Strong rectangular component blocks, deliberate alignment and a visible grid rhythm without changing page navigation. |
+| **Solid Rail** | Opaque utility strips, clearly grouped controls and firm panel boundaries; no blur, translucency or floating glass effects. |
+| **Dense Matrix** | Compact row construction, aligned data columns, crisp cell boundaries and efficient use of vertical space. |
+| **Console Workspace** | Command-oriented control groups, compact action rows and terminal-inspired status treatments. |
+| **Data Ledger** | Ruled content sections, aligned numeric values, consistent row spacing and practical tabular framing. |
+| **Outline Frame** | Minimal surface fills, deliberate outlines and nested borders that make component boundaries easy to scan. |
+| **Pill Control** | Rounded segmented controls, capsule-like action elements and consistent pill geometry for compact interactive components. |
+| **Layered Stack** | Distinct, fully opaque surface layers with restrained elevation and clear separation between nested content groups. |
+| **Docked Utility** | Dock-like control groupings, anchored action areas and compact, clearly separated utility components. |
+| **Mono Console** | Monochrome component treatment, terminal-like status labels and restrained linework with no decorative colour dependence. |
+| **High-Density Table** | Table-first component construction, compact cells, aligned figures and precise separators for data-heavy surfaces. |
+| **Tactile Controls** | Strong control outlines, distinct pressed and hover treatments, and clearly visible interaction feedback. |
+| **Minimal Linework** | Light surface treatment, fine dividers, understated framing and generous reliance on spacing rather than boxed cards. |
+| **Rounded Classic** | Familiar desktop component proportions, moderate corner radii and balanced, approachable control framing. |
+| **Blueprint Frame** | Technical annotation bands, measured outlines, consistent alignment marks and precise component framing. |
 
 Styles must define coherent rules for buttons, inputs, cards, panels, tabs, tables, menus, tooltips, badges, dialogs, navigation items and data containers. Each style should be recognisable from its component construction even before a theme's colours are considered.
 
@@ -79,13 +109,13 @@ The work will progress through these five phases in order. Each phase establishe
 
 #### Phase 1 — Theme system
 
-Introduce the 10 independent themes and the theme-selection experience in Settings. Establish complete semantic colour tokens for backgrounds, surfaces, text, accents, borders, selection, focus, and status states.
+Introduce the 25 independent themes and the theme-selection experience in Settings. Establish complete semantic colour tokens for backgrounds, surfaces, text, accents, borders, selection, focus, and status states.
 
-At this stage, the existing sidebar, navigation, page composition, dashboard structure and statistics arrangement remain in place. The purpose is to transform the visual atmosphere without redesigning the application's information architecture.
+At this stage, the existing sidebar, navigation, page composition, dashboard structure and statistics arrangement remain in place. The `0.2.0-beta.1` Themes milestone delivers the 25-palette catalogue, live theme previews and persistent selection. The purpose is to transform the visual atmosphere without redesigning the application's information architecture.
 
 #### Phase 2 — Style system
 
-Introduce the 10 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
+Introduce the 25 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
 
 The selected style must combine with every theme. The existing macro-layout and page hierarchy remain intact; this phase changes how existing components are constructed, not where the application's major sections live.
 
@@ -125,13 +155,24 @@ The dashboard must become more informative and visually compelling, not merely m
 - Phases 1–4 preserve the existing macro-layout, sidebar and information architecture while progressively replacing the visual design system.
 - Phase 5 is the point at which the sidebar, dashboard, page composition and information hierarchy are structurally redesigned.
 - Themes and Styles remain independent, separately selectable settings. Every theme/style combination must be coherent and usable.
-- All 20 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
+- All 50 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
 - The welcome experience is part of the 0.2.0 introduction and must be visually polished, informative and replayable.
 - Each phase should be implemented and validated as a distinct milestone before progressing to the next. The full overhaul should not be forced into one unreviewable change.
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the planned direction and initial 20-preset catalogue. It does not claim that the 0.2.0 themes, styles, onboarding or redesigned interface have already been implemented.
+**Roadmap status:** This section records the planned direction and initial 50-preset catalogue. It does not claim that the 0.2.0 themes, styles, onboarding or redesigned interface have already been implemented.
+
+---
+
+## What is in 0.2.0-beta.1
+
+- Added 25 independent light and dark theme presets, each with a complete semantic colour palette.
+- Added a live theme catalogue with compact visual previews in the existing Settings page.
+- Theme selection is saved locally and restored on the next launch; existing configuration files without a theme continue to load with Carbon Night as the default.
+- Applied the active palette across navigation, panels, cards, status indicators, dialogs, tags, project details and chart colours.
+- Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.
+- This milestone changes the visual palette only. The existing navigation, dashboard composition, page hierarchy, scanner and scan snapshot format remain unchanged.
 
 ---
 

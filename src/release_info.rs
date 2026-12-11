@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.9";
+pub const APP_VERSION: &str = "0.2.0-beta.1";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -67,9 +67,15 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
-    ReleaseEntry {
-        version: APP_VERSION,
-        title: "PARALLEL TRAVERSAL REFINEMENT",
+    ReleaseEntry {version:APP_VERSION,title:"25-PALETTE THEME SYSTEM",subtitle:"A complete selectable appearance catalogue",summary:"Introduces 25 independent light and dark themes, live appearance switching and persistent theme preferences while preserving the existing application structure.",changes:&[
+     "Added 25 named palettes spanning dark, light, neutral, technical, natural, archival and high-contrast visual directions.",
+     "Added live theme selection with visual previews in the existing Settings page.",
+     "Saved the selected theme in local configuration and retained compatibility with earlier configuration files.",
+     "Applied semantic theme colours across navigation, panels, cards, status states, project details, tags, dialogs and data visualisations.",
+     "Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.",
+     "Preserved the existing navigation, dashboard composition, scanner behaviour and scan snapshot schema.",
+    ]},
+    ReleaseEntry {version:"0.1.9",title:"PARALLEL TRAVERSAL REFINEMENT",
         subtitle: "Lower-contention file inventory collection",
         summary: "Improves large-folder traversal throughput by buffering file metadata per walker worker and merging entries into the shared inventory in bounded batches.",
         changes: &[
