@@ -1303,12 +1303,12 @@ fn classify_project(
             if json.get("bin").is_some() {
                 return "JavaScript / TypeScript tooling".to_owned();
             }
-            if json.get("exports").is_some() || json.get("main").is_some() {
-                return "JavaScript / TypeScript library".to_owned();
-            }
             let scripts = json.get("scripts").and_then(serde_json::Value::as_object);
             if scripts.is_some_and(|scripts| scripts.contains_key("dev") || scripts.contains_key("start")) {
                 return "JavaScript / TypeScript application".to_owned();
+            }
+            if json.get("exports").is_some() || json.get("main").is_some() {
+                return "JavaScript / TypeScript library".to_owned();
             }
         }
         if project_path.join("vite.config.ts").exists()
@@ -1319,6 +1319,14 @@ fn classify_project(
             return "JavaScript / TypeScript application".to_owned();
         }
         return "JavaScript / TypeScript package".to_owned();
+    }
+
+    if joined.contains("go module") {
+        let has_main_package = files.iter()
+            .filter(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("go")))
+            .filter_map(|file| read_small_manifest(&file.path, 256 * 1024))
+            .any(|text| text.lines().any(|line| line.trim() == "package main"));
+        return if has_main_package { "Go application".to_owned() } else { "Go library / module".to_owned() };
     }
 
     if joined.contains("python") || joined.contains("pipenv") {
