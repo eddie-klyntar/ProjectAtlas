@@ -1,6 +1,6 @@
 [package]
 name = "project-atlas"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 description = "A local-first observatory for software projects, languages, frameworks, and repositories"
 license = "MIT"
