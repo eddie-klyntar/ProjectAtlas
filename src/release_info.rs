@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.4";
+pub const APP_VERSION: &str = "0.1.5";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -63,13 +63,26 @@ pub struct ReleaseEntry {
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
     ReleaseEntry {
         version: APP_VERSION,
-        title: "SCAN DIAGNOSTICS & PROJECT INFORMATION",
+        title: "PROJECT CATALOGUE & RELEASE PACKAGING",
         subtitle: "Current development build",
-        summary: "A new diagnostic view explains where scan time is spent, while About and What's New make the project, contributors and release history visible inside the application.",
+        summary: "A more capable project catalogue makes it easier to find, compare and inspect detected projects, while GitHub releases gain ready-to-download Windows and source packages.",
         changes: &[
-            "Added scan-phase timings for directory traversal, project grouping and project analysis/cache reuse, alongside total scan duration.",
-            "Added an About page with the project overview, creator and AI-assistance credits, direct dependency list, upstream links and licence information.",
-            "Added this What's New page so each release can publish its user-visible changes in the application.",
+            "Added catalogue search across project names, paths, languages, frameworks and manifest evidence.",
+            "Added sorting by name, code lines, file count, source size, dominant language and recent modification.",
+            "Expanded project profiles with language composition, framework and manifest evidence, repository details and largest source files.",
+            "Added Open Folder and Copy Path actions to project profiles.",
+            "Added a Windows release workflow that tests and builds on tag pushes, then attaches a versioned Windows executable, source ZIP and SHA-256 checksums to the GitHub Release.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.4",
+        title: "SCAN DIAGNOSTICS & PROJECT INFORMATION",
+        subtitle: "About and release-history pages",
+        summary: "Added in-app project information and diagnostic visibility.",
+        changes: &[
+            "Added scan-phase timings for directory traversal, project grouping and project analysis/cache reuse.",
+            "Added an About page with project credits, direct dependency list, upstream links and licence information.",
+            "Added the What's New page with in-app release history.",
         ],
     },
     ReleaseEntry {
