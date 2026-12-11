@@ -39,6 +39,18 @@ pub struct ProjectInfo {
     pub path: PathBuf,
     pub kind: String,
     pub markers: Vec<String>,
+    /// Human-readable evidence used to identify this project.
+    #[serde(default)]
+    pub discovery_reasons: Vec<String>,
+    /// True when this directory declares one or more member projects.
+    #[serde(default)]
+    pub is_workspace: bool,
+    /// Workspace containing this project, when it was explicitly declared as a member.
+    #[serde(default)]
+    pub workspace_root: Option<PathBuf>,
+    /// Member project directories declared by this workspace.
+    #[serde(default)]
+    pub workspace_members: Vec<PathBuf>,
     pub frameworks: Vec<String>,
     pub is_git: bool,
     pub git_root: Option<PathBuf>,
