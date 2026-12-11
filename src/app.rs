@@ -1094,6 +1094,10 @@ fn project_matches_query(project: &ProjectInfo, query: &str) -> bool {
         || project.dominant_language.as_deref().is_some_and(|language| language.to_lowercase().contains(&query))
         || project.frameworks.iter().any(|framework| framework.to_lowercase().contains(&query))
         || project.markers.iter().any(|marker| marker.to_lowercase().contains(&query))
+        || project.discovery_reasons.iter().any(|reason| reason.to_lowercase().contains(&query))
+        || project.workspace_root.as_ref().is_some_and(|root| root.display().to_string().to_lowercase().contains(&query))
+        || project.workspace_members.iter().any(|member| member.display().to_string().to_lowercase().contains(&query))
+        || (project.is_workspace && "workspace".contains(&query))
         || project.languages.iter().any(|language| language.name.to_lowercase().contains(&query))
 }
 
