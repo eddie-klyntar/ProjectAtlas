@@ -67,7 +67,7 @@ pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
         subtitle: "Current development build",
         summary: "A new diagnostic view explains where scan time is spent, while About and What's New make the project, contributors and release history visible inside the application.",
         changes: &[
-            "Added scan-phase timings for directory traversal, project discovery and project analysis/cache reuse, alongside total scan duration.",
+            "Added scan-phase timings for directory traversal, project grouping and project analysis/cache reuse, alongside total scan duration.",
             "Added an About page with the project overview, creator and AI-assistance credits, direct dependency list, upstream links and licence information.",
             "Added this What's New page so each release can publish its user-visible changes in the application.",
         ],
