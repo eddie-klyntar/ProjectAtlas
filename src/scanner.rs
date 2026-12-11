@@ -613,6 +613,7 @@ fn discover_heuristic_candidates(
     candidates: &mut BTreeMap<PathBuf, ProjectCandidate>,
 ) {
     let mut evidence = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+    let mut source_counts = HashMap::<PathBuf, usize>::new();
 
     for file in files {
         if !file.analysis_eligible || !is_primary_source_path(&file.path) {
@@ -621,16 +622,20 @@ fn discover_heuristic_candidates(
         if nearest_candidate_ancestor(&file.path, scan_root, candidates).is_some() {
             continue;
         }
-        let Some((reason, project_root)) = heuristic_entrypoint(&file.path) else {
-            continue;
-        };
-        if !project_root.starts_with(scan_root) {
-            continue;
+        let mut ancestor = file.path.parent();
+        while let Some(directory) = ancestor {
+            *source_counts.entry(directory.to_path_buf()).or_default() += 1;
+            if directory == scan_root { break; }
+            ancestor = directory.parent();
         }
-        evidence.entry(project_root).or_default().insert(reason.to_owned());
+        if let Some((reason, project_root)) = heuristic_entrypoint(&file.path) {
+            if project_root.starts_with(scan_root) {
+                evidence.entry(project_root).or_default().insert(reason.to_owned());
+            }
+        }
     }
 
-    let mut inferred = Vec::<(PathBuf, BTreeSet<String>)>::new();
+    let mut inferred = Vec::<(PathBuf, BTreeSet<String>, usize)>::new();
     for (project_root, reasons) in evidence {
         if candidates.contains_key(&project_root) {
             continue;
@@ -641,22 +646,14 @@ fn discover_heuristic_candidates(
             continue;
         }
 
-        let source_count = files.iter()
-            .filter(|file| file.analysis_eligible
-                && is_primary_source_path(&file.path)
-                && file.path.starts_with(&project_root)
-                && nearest_candidate_ancestor(&file.path, scan_root, candidates).is_none())
-            .count();
+        let source_count = source_counts.get(&project_root).copied().unwrap_or(0);
         if source_count < 2 {
             continue;
         }
-        inferred.push((project_root, reasons));
+        inferred.push((project_root, reasons, source_count));
     }
 
-    for (project_root, reasons) in inferred {
-        let source_count = files.iter().filter(|file| file.analysis_eligible
-            && is_primary_source_path(&file.path)
-            && file.path.starts_with(&project_root)).count();
+    for (project_root, reasons, source_count) in inferred {
         let candidate = candidates.entry(project_root).or_default();
         candidate.markers.insert("Heuristic project layout".to_owned());
         candidate.discovery_reasons.extend(reasons);
@@ -739,8 +736,17 @@ fn collect_workspace_declarations(
 ) -> Vec<WorkspaceDeclaration> {
     let mut declarations = Vec::<WorkspaceDeclaration>::new();
 
-    for root in candidates.keys() {
-        for file in files.iter().filter(|file| file.path.parent() == Some(root.as_path())) {
+    let mut files_by_candidate = HashMap::<PathBuf, Vec<&FileEntry>>::new();
+    for file in files {
+        if let Some(parent) = file.path.parent() {
+            if candidates.contains_key(parent) {
+                files_by_candidate.entry(parent.to_path_buf()).or_default().push(file);
+            }
+        }
+    }
+
+    for (root, root_files) in files_by_candidate {
+        for file in root_files {
             let name = file.path.file_name()
                 .and_then(|value| value.to_str())
                 .unwrap_or("")
@@ -1330,6 +1336,7 @@ fn classify_project(
     if joined.contains("go module") {
         let has_main_package = files.iter()
             .filter(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("go")))
+            .take(32)
             .filter_map(|file| read_small_manifest(&file.path, 256 * 1024))
             .any(|text| text.lines().any(|line| line.trim() == "package main"));
         return if has_main_package { "Go application".to_owned() } else { "Go library / module".to_owned() };
