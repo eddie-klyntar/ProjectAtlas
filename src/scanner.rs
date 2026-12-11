@@ -3097,6 +3097,8 @@ dev_dependencies:
         assert!(!legacy_project.is_workspace);
         assert!(legacy_project.workspace_root.is_none());
         assert!(legacy_project.workspace_members.is_empty());
+        assert!(legacy_project.dependencies.is_empty());
+        assert!(legacy_project.technologies.is_empty());
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
