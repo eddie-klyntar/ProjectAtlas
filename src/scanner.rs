@@ -1772,7 +1772,7 @@ fn parse_gradle_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
                     parts.get(2).map(|value| (*value).to_owned()), group, "Gradle build file");
             }
         }
-        if lower.starts_with("id(") || lower.starts_with("id ") {
+        if lower.contains("id(") || lower.starts_with("id ") {
             if let Some(plugin) = quoted_strings(trimmed).into_iter().next() {
                 push_dependency(output, "gradle-plugin", &plugin, None, "plugin", "Gradle settings/build file");
             }
