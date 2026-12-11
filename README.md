@@ -10,14 +10,14 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 - Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
 - Scrollable page workspace with a pinned page header and status strip.
 - Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
-- Scan-phase diagnostics for directory traversal, project discovery and project analysis/cache reuse.
+- Scan-phase diagnostics for directory traversal, project grouping and project analysis/cache reuse.
 - In-app **About** and **What's New** pages, including project credits, direct dependencies, licence information and release history.
 
 - Native desktop GUI built with `eframe` / `egui` (no WebView, no HTML frontend).
 - Tokei 15 language analysis (150+ language definitions).
 - Language-presence ranking: a project is counted once for every language it contains.
 - Dominant-language ranking: each project contributes at most one primary language, selected by Tokei code-line totals.
-- Basic project discovery from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
+- Basic project grouping from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
 - Basic framework signature detection from bounded text reads.
 - Nested-project ownership: each scanned file is assigned to its nearest detected project root, preventing parent workspaces and nested projects from double-counting the same file.
 - Git repository detection by checking `.git` metadata in project ancestors.
@@ -293,7 +293,7 @@ ProjectAtlas is distributed under the MIT licence. Third-party crates and bundle
 
 ## 0.1.4 scan diagnostics and project information
 
-- Added per-scan timing measurements for directory traversal, project discovery, and project analysis/cache reuse, alongside total wall-clock scan duration.
+- Added per-scan timing measurements for directory traversal, project grouping, and project analysis/cache reuse, alongside total wall-clock scan duration.
 - Added the **About ProjectAtlas** page with project details, creator and AI-assistance credits, direct dependency versions, upstream package links and licensing information.
 - Added the **What's New** page with in-app release history. Future releases should add their user-visible changes to the `RELEASE_HISTORY` list in `src/app.rs`.
 - Added scan-phase timings to the Overview scan-footprint panel. Existing snapshots remain readable; phase timings appear after a scan with the new build.
