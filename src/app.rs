@@ -778,7 +778,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                             &language.name,
                             &format!("{} LOC", format_number(language.code_lines as u64)),
                             proportion,
-                            palette(index),
+                            theme.chart_color(index),
                         );
                     }
 
