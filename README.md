@@ -1,8 +1,22 @@
-# ProjectAtlas 0.1.6
+# ProjectAtlas 0.1.7
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
+
+## What is in 0.1.7
+
+- Structured direct-dependency inventory for npm/Yarn `package.json`, Cargo `Cargo.toml`, Python `pyproject.toml`, Go `go.mod`, Gradle build files, .NET project files, and Dart `pubspec.yaml`.
+- Dependency groups distinguish runtime, development, peer, optional, build, test, indirect, plugin and other manifest-provided roles.
+- Framework and tool recognition is based on exact dependency identifiers or dedicated configuration files rather than raw substring matches.
+- Technology records include a category, whether the evidence is a dependency declaration or configuration file, and human-readable evidence.
+- Project profiles show technologies and declared dependencies; catalogue search and CSV export include both inventories.
+- Snapshot schema 8 stores the new inventory and rebuilds older cached project records once.
+- TOML parsing is now an explicit direct dependency, with an updated About-page credit.
+
+## Technology inventory scope
+
+The dependency inventory reads bounded project manifests and records direct declarations. It does not resolve transitive dependency graphs, compute a lockfile-resolved dependency tree, or reconcile version conflicts. A recognised technology is reported only when a supported manifest contains a known package coordinate or a dedicated configuration file provides evidence. Unsupported ecosystems remain absent rather than being guessed.
 
 ## What is in 0.1.6
 
@@ -25,7 +39,7 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 - Language-presence ranking: a project is counted once for every language it contains.
 - Dominant-language ranking: each project contributes at most one primary language, selected by Tokei code-line totals.
 - Basic project grouping from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
-- Basic framework signature detection from bounded text reads.
+- Evidence-based framework and tool recognition from exact dependency declarations and dedicated configuration files, with the supporting evidence shown in each project profile.
 - Nested-project ownership: each scanned file is assigned to its nearest detected project root, preventing parent workspaces and nested projects from double-counting the same file.
 - Git repository detection by checking `.git` metadata in project ancestors.
 - Project catalogue, project profile, language rankings, frameworks, repository list, scan-root settings.
@@ -140,10 +154,11 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.6 continues the functional foundation, not a full static-analysis suite.
+0.1.7 continues the functional foundation, not a full static-analysis suite.
 
-- Framework detection is signature-based and does not resolve every package manager's dependency graph.
+- Dependency inventory covers supported direct declarations only; transitive resolution, lockfile analysis and dependency-version conflict resolution are not implemented.
 - Project discovery combines known manifests, workspace declarations and bounded entry-point heuristics. Unsupported workspace manifest formats may still be represented as ordinary projects or loose collections.
+- Framework and tool recognition is registry-based. Unknown packages remain in the dependency inventory but are not assigned an inferred framework identity.
 - Git detection is repository-presence detection, not commit/branch/status analytics.
 - Incremental project-analysis reuse is available; duplicate project comparison and historical time series are not yet implemented.
 - Directory traversal is parallel and project statistics are calculated after discovery; a very broad drive scan can still take time because every eligible directory must be enumerated. The incremental cache avoids repeating Tokei analysis for unchanged projects, but it does not eliminate directory enumeration.
@@ -152,6 +167,13 @@ The development profile disables debug symbols and incremental compilation to ke
 ## Licence
 
 MIT. Third-party crates retain their respective licences.
+
+
+## 0.1.7 release and publishing
+
+- Application version: `0.1.7`; Cargo package version: `0.1.11`.
+- Direct dependencies are read from supported package manifests; `requirements.txt` remains filename-only project evidence and is deliberately not opened or indexed.
+- The Windows Release workflow remains tag-driven. After merge, push `v0.1.7` to publish the Windows executable, source ZIP and SHA-256 checksums.
 
 
 ## 0.1.3 scanning and interface updates
@@ -376,7 +398,7 @@ A workspace is retained as its own catalogue entry; detected member projects app
 
 - Snapshot schema increments to version 7. Existing snapshots remain readable; the first scan after upgrading rebuilds project discovery metadata once.
 - Regression fixtures cover Cargo, Node.js/pnpm, Go, .NET, Gradle and Python/uv workspaces, Rust/Node/.NET/Gradle/Python project classification, nested Godot tooling, manifestless entry points, loose-source boundaries and unique file totals.
-- Cargo package version: `0.1.10`; user-facing application version: `0.1.6`.
+- Cargo package version: `0.1.11`; user-facing application version: `0.1.6`.
 
 After merging the 0.1.6 release PR, publish the version-matched release with:
 
