@@ -1851,6 +1851,11 @@ mod tests {
 
         // An unchanged second scan must produce the same user-visible totals while
         // reusing the cached project analysis.
+        let mut schema_six_snapshot = first.clone();
+        schema_six_snapshot.schema_version = 6;
+        let migrated = scan_test_workspace(workspace.path(), Some(schema_six_snapshot));
+        assert_eq!(migrated.cache_hits, 0, "schema-six projects must be re-evaluated under discovery schema seven");
+
         let second = scan_test_workspace(workspace.path(), Some(first.clone()));
         assert_eq!(second.cache_hits, 1);
         assert_eq!(second.projects.len(), first.projects.len());
@@ -2012,6 +2017,8 @@ mod tests {
         assert_eq!(find_project("node").kind, "Node.js workspace");
         assert_eq!(find_project("node/apps/web").kind, "JavaScript / TypeScript application");
         assert_eq!(find_project("node/packages/shared").kind, "JavaScript / TypeScript library");
+        assert_eq!(find_project("go/cmd/api").kind, "Go application");
+        assert_eq!(find_project("go/lib/shared").kind, "Go library / module");
         assert_eq!(find_project("dotnet").kind, ".NET solution workspace");
         assert_eq!(find_project("dotnet/App").kind, ".NET application");
         assert_eq!(find_project("dotnet/Shared").kind, ".NET library");
@@ -2106,6 +2113,15 @@ mod tests {
         assert_eq!(snapshot.traversal_duration_ms, 0);
         assert_eq!(snapshot.project_grouping_duration_ms, 0);
         assert_eq!(snapshot.analysis_duration_ms, 0);
+        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 7);
+
+        let legacy_project: ProjectInfo = serde_json::from_str(
+            r#"{"name":"Legacy","path":"D:/Legacy","kind":"Rust project","markers":[],"frameworks":[],"is_git":false,"git_root":null,"is_collection":false,"files":1,"total_bytes":24,"code_lines":2,"dominant_language":"Rust","languages":[],"last_modified_unix":null}"#
+        ).expect("legacy project records without discovery metadata should remain readable");
+        assert!(legacy_project.discovery_reasons.is_empty());
+        assert!(!legacy_project.is_workspace);
+        assert!(legacy_project.workspace_root.is_none());
+        assert!(legacy_project.workspace_members.is_empty());
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
