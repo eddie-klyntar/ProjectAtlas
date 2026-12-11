@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.6";
+pub const APP_VERSION: &str = "0.1.7";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -50,6 +50,12 @@ pub const DIRECT_DEPENDENCIES: &[DependencyCredit] = &[
         purpose: "Native file and folder selection dialogs.",
         url: "https://crates.io/crates/rfd",
     },
+    DependencyCredit {
+        name: "toml",
+        version: "0.9.12",
+        purpose: "Structured parsing of Cargo, Python/Pipfile and other TOML project manifests.",
+        url: "https://crates.io/crates/toml",
+    },
 ];
 
 pub struct ReleaseEntry {
@@ -63,17 +69,30 @@ pub struct ReleaseEntry {
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
     ReleaseEntry {
         version: APP_VERSION,
-        title: "PROJECT DISCOVERY ENGINE",
+        title: "LANGUAGE & FRAMEWORK INTELLIGENCE",
         subtitle: "Current development build",
-        summary: "ProjectAtlas now recognises declared workspaces and their members, classifies common applications and libraries more accurately, and explains the evidence behind manifestless project discovery.",
+        summary: "ProjectAtlas now extracts direct dependency declarations and identifies frameworks, runtimes and tools from exact package coordinates or dedicated configuration evidence.",
+        changes: &[
+            "Added structured direct-dependency inventory for npm/Yarn, Cargo, Python/uv and Pipfile, Go modules, Gradle, Maven POM, .NET project files and Dart pubspec manifests.",
+            "Distinguished runtime, development, peer, optional, build, test, indirect and plugin dependency groups where the manifest provides that information.",
+            "Replaced raw manifest substring matching with an evidence-based technology registry using exact dependency identifiers and dedicated configuration files.",
+            "Added technology categories, declaration/configuration confidence and human-readable evidence to project profiles.",
+            "Expanded catalogue search and CSV export to include technologies and dependency declarations.",
+            "Added fixture tests for dependency parsers, version requirements, dependency groups, exact-match false-positive prevention and configuration evidence.",
+            "Incremented snapshot schema to 8 so earlier snapshots are re-analysed once with dependency and technology intelligence.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.6",
+        title: "PROJECT DISCOVERY ENGINE",
+        subtitle: "Workspace-aware project catalogue",
+        summary: "ProjectAtlas recognises declared workspaces and members, improves project classification, and explains the evidence behind manifestless project discovery.",
         changes: &[
             "Added workspace and member detection for Cargo, npm/Yarn package.json workspaces, pnpm, Go workspaces, Gradle multi-project builds, .NET solutions and Python/uv workspaces.",
             "Recorded workspace roots, declared member projects and human-readable discovery reasons without changing nearest-project file ownership.",
             "Improved application/library/tooling classification for Rust, JavaScript/TypeScript, Python, .NET and Gradle projects.",
-            "Added heuristic discovery for manifestless projects using entry points and source layouts, with an explanation of the evidence used.",
-            "Partitioned loose source files into bounded first-level directory collections; docs-only folders are no longer absorbed into code collections.",
-            "Expanded real-directory regression fixtures for mixed-language monorepos, nested tooling, workspace membership, repeatable counts and heuristic discovery.",
-            "Incremented snapshot schema to 7 so existing snapshots are rebuilt once with the new project relationships.",
+            "Added heuristic discovery for manifestless projects and partitioned loose source files into bounded directory collections.",
+            "Incremented snapshot schema to 7 for workspace and discovery metadata.",
         ],
     },
     ReleaseEntry {
@@ -158,7 +177,7 @@ mod tests {
 
     #[test]
     fn direct_dependencies_have_versions_and_upstream_links() {
-        assert_eq!(DIRECT_DEPENDENCIES.len(), 7);
+        assert_eq!(DIRECT_DEPENDENCIES.len(), 8);
         for dependency in DIRECT_DEPENDENCIES {
             assert!(!dependency.name.trim().is_empty());
             assert!(!dependency.version.trim().is_empty());

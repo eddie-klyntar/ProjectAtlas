@@ -1,4 +1,4 @@
-use crate::models::{FileCodeStat, LanguageStat, ProjectInfo, ScanSnapshot};
+use crate::models::{DependencyInfo, FileCodeStat, LanguageStat, ProjectInfo, ScanSnapshot, TechnologyInfo};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -68,7 +68,7 @@ const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
 const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
-const SNAPSHOT_SCHEMA_VERSION: u32 = 7;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 8;
 
 pub fn scan_roots(
     roots: Vec<PathBuf>,
@@ -83,8 +83,8 @@ pub fn scan_roots(
     }
 
     // Reuse per-project Tokei results when the filtered project file set and file
-    // metadata fingerprint and discovery relationships are unchanged. Schema 7 adds
-    // workspace/classification metadata, so earlier snapshots are rebuilt once.
+    // metadata fingerprint and discovery relationships are unchanged. Schema 8 adds
+    // structured dependency and technology intelligence, so earlier snapshots rebuild once.
     let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
     let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
         .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
@@ -454,7 +454,8 @@ pub fn scan_roots(
                     project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
                 };
                 let kind = classify_project(&project_path, &marker_vec, &candidate, is_collection, &assigned_files);
-                let frameworks = detect_frameworks(&project_path, &marker_vec);
+                let (dependencies, technologies) = analyse_technology_inventory(&assigned_files);
+                let frameworks = technologies.iter().map(|technology| technology.name.clone()).collect();
                 let (stats, largest_files) = analyse_project_files(&assigned_files);
                 let latest_modified = assigned_files.iter().filter_map(|file| file.modified_unix).max();
                 let project_bytes = assigned_files.iter()
@@ -483,6 +484,8 @@ pub fn scan_roots(
                     workspace_root: candidate.workspace_root,
                     workspace_members,
                     frameworks,
+                    dependencies,
+                    technologies,
                     is_git,
                     git_root,
                     is_collection,
@@ -1429,66 +1432,484 @@ fn project_kind(markers: &[String]) -> String {
     else { "Software project".into() }
 }
 
-fn detect_frameworks(project_path: &Path, markers: &[String]) -> Vec<String> {
-    let mut found = BTreeSet::<String>::new();
-    let lower_markers = markers.join(" ").to_lowercase();
-    if lower_markers.contains("wails") { found.insert("Wails".into()); }
-    if lower_markers.contains("godot") { found.insert("Godot".into()); }
 
-    let manifest_names = [
-        "package.json", "Cargo.toml", "go.mod", "pyproject.toml",
-        "Pipfile", "pubspec.yaml", "build.gradle", "build.gradle.kts", "wails.json",
-    ];
-    for name in manifest_names {
-        let path = project_path.join(name);
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        if meta.len() > 1024 * 1024 { continue; }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
-        let lower = text.to_lowercase();
-        let checks = [
-            ("react", "React"), ("next", "Next.js"), ("vue", "Vue"),
-            ("svelte", "Svelte"), ("@angular/core", "Angular"), ("vite", "Vite"),
-            ("tailwindcss", "Tailwind CSS"), ("electron", "Electron"),
-            ("@tauri-apps", "Tauri"), ("solid-js", "SolidJS"), ("astro", "Astro"),
-            ("nuxt", "Nuxt"), ("express", "Express"), ("fastify", "Fastify"),
-            ("nestjs", "NestJS"), ("remix", "Remix"),
-            ("django", "Django"), ("flask", "Flask"), ("fastapi", "FastAPI"),
-            ("starlette", "Starlette"), ("sqlalchemy", "SQLAlchemy"),
-            ("pyside6", "PySide6"), ("pyqt6", "PyQt6"), ("tkinter", "Tkinter"),
-            ("github.com/wailsapp/wails", "Wails"), ("github.com/gin-gonic/gin", "Gin"),
-            ("github.com/labstack/echo", "Echo"), ("github.com/gofiber/fiber", "Fiber"),
-            ("github.com/go-chi/chi", "Chi"), ("github.com/spf13/cobra", "Cobra"),
-            ("eframe", "egui / eframe"), ("iced", "Iced"), ("slint", "Slint"),
-            ("tauri", "Tauri"), ("tokio", "Tokio"), ("rayon", "Rayon"),
-            ("bevy", "Bevy"), ("axum", "Axum"), ("actix-web", "Actix Web"),
-            ("wgpu", "wgpu"), ("serde", "Serde"), ("flutter", "Flutter"),
-            ("compose", "Jetpack Compose"),
-        ];
-        for (needle, label) in checks {
-            if contains_manifest_identifier(&lower, needle) {
-                found.insert(label.to_owned());
+#[derive(Clone, Copy)]
+struct TechnologyRule {
+    ecosystem: &'static str,
+    dependency: &'static str,
+    name: &'static str,
+    category: &'static str,
+}
+
+const TECHNOLOGY_RULES: &[TechnologyRule] = &[
+    TechnologyRule { ecosystem: "npm", dependency: "react", name: "React", category: "UI framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "react-dom", name: "React DOM", category: "UI framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "next", name: "Next.js", category: "Web framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "vue", name: "Vue", category: "UI framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "svelte", name: "Svelte", category: "UI framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "@angular/core", name: "Angular", category: "Web framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "vite", name: "Vite", category: "Build tool" },
+    TechnologyRule { ecosystem: "npm", dependency: "webpack", name: "Webpack", category: "Build tool" },
+    TechnologyRule { ecosystem: "npm", dependency: "tailwindcss", name: "Tailwind CSS", category: "Styling" },
+    TechnologyRule { ecosystem: "npm", dependency: "electron", name: "Electron", category: "Desktop runtime" },
+    TechnologyRule { ecosystem: "npm", dependency: "@tauri-apps/api", name: "Tauri", category: "Desktop framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "@tauri-apps/cli", name: "Tauri", category: "Desktop framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "solid-js", name: "SolidJS", category: "UI framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "astro", name: "Astro", category: "Web framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "nuxt", name: "Nuxt", category: "Web framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "express", name: "Express", category: "Backend framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "fastify", name: "Fastify", category: "Backend framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "@nestjs/core", name: "NestJS", category: "Backend framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "@remix-run/react", name: "Remix", category: "Web framework" },
+    TechnologyRule { ecosystem: "npm", dependency: "vitest", name: "Vitest", category: "Test runner" },
+    TechnologyRule { ecosystem: "npm", dependency: "jest", name: "Jest", category: "Test runner" },
+    TechnologyRule { ecosystem: "npm", dependency: "playwright", name: "Playwright", category: "Browser testing" },
+    TechnologyRule { ecosystem: "cargo", dependency: "eframe", name: "egui / eframe", category: "UI framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "egui", name: "egui", category: "UI framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "iced", name: "Iced", category: "UI framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "slint", name: "Slint", category: "UI framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "tauri", name: "Tauri", category: "Desktop framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "tokio", name: "Tokio", category: "Async runtime" },
+    TechnologyRule { ecosystem: "cargo", dependency: "rayon", name: "Rayon", category: "Parallel runtime" },
+    TechnologyRule { ecosystem: "cargo", dependency: "bevy", name: "Bevy", category: "Game engine" },
+    TechnologyRule { ecosystem: "cargo", dependency: "axum", name: "Axum", category: "Backend framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "actix-web", name: "Actix Web", category: "Backend framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "wgpu", name: "wgpu", category: "Graphics framework" },
+    TechnologyRule { ecosystem: "cargo", dependency: "godot", name: "Godot Rust bindings", category: "Game engine binding" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/wailsapp/wails/v2", name: "Wails", category: "Desktop framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/gin-gonic/gin", name: "Gin", category: "Backend framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/labstack/echo/v4", name: "Echo", category: "Backend framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/gofiber/fiber/v2", name: "Fiber", category: "Backend framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/go-chi/chi/v5", name: "Chi", category: "Backend framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/spf13/cobra", name: "Cobra", category: "CLI framework" },
+    TechnologyRule { ecosystem: "go", dependency: "github.com/charmbracelet/bubbletea", name: "Bubble Tea", category: "Terminal UI framework" },
+    TechnologyRule { ecosystem: "go", dependency: "fyne.io/fyne/v2", name: "Fyne", category: "UI framework" },
+    TechnologyRule { ecosystem: "go", dependency: "gorm.io/gorm", name: "GORM", category: "ORM" },
+    TechnologyRule { ecosystem: "pypi", dependency: "django", name: "Django", category: "Web framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "flask", name: "Flask", category: "Web framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "fastapi", name: "FastAPI", category: "Web framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "starlette", name: "Starlette", category: "Web framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "sqlalchemy", name: "SQLAlchemy", category: "ORM" },
+    TechnologyRule { ecosystem: "pypi", dependency: "pyside6", name: "PySide6", category: "UI framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "pyqt6", name: "PyQt6", category: "UI framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "kivy", name: "Kivy", category: "UI framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "streamlit", name: "Streamlit", category: "Data app framework" },
+    TechnologyRule { ecosystem: "pypi", dependency: "celery", name: "Celery", category: "Task queue" },
+    TechnologyRule { ecosystem: "pypi", dependency: "pydantic", name: "Pydantic", category: "Data validation" },
+    TechnologyRule { ecosystem: "gradle-plugin", dependency: "org.springframework.boot", name: "Spring Boot", category: "Application framework" },
+    TechnologyRule { ecosystem: "gradle-plugin", dependency: "com.android.application", name: "Android Gradle Plugin", category: "Build tool" },
+    TechnologyRule { ecosystem: "gradle-plugin", dependency: "com.android.library", name: "Android Gradle Plugin", category: "Build tool" },
+    TechnologyRule { ecosystem: "gradle-plugin", dependency: "org.jetbrains.kotlin.jvm", name: "Kotlin", category: "Language plugin" },
+    TechnologyRule { ecosystem: "gradle-plugin", dependency: "org.jetbrains.kotlin.android", name: "Kotlin Android", category: "Language plugin" },
+    TechnologyRule { ecosystem: "maven", dependency: "org.springframework.boot:spring-boot-starter*", name: "Spring Boot", category: "Application framework" },
+    TechnologyRule { ecosystem: "maven", dependency: "org.springframework:spring-context", name: "Spring Framework", category: "Application framework" },
+    TechnologyRule { ecosystem: "maven", dependency: "io.ktor:*", name: "Ktor", category: "Backend framework" },
+    TechnologyRule { ecosystem: "maven", dependency: "androidx.compose.ui:ui", name: "Jetpack Compose", category: "UI framework" },
+    TechnologyRule { ecosystem: "maven", dependency: "com.android.tools.build:gradle", name: "Android Gradle Plugin", category: "Build tool" },
+    TechnologyRule { ecosystem: "nuget", dependency: "microsoft.aspnetcore.*", name: "ASP.NET Core", category: "Web framework" },
+    TechnologyRule { ecosystem: "nuget", dependency: "microsoft.entityframeworkcore*", name: "Entity Framework Core", category: "ORM" },
+    TechnologyRule { ecosystem: "nuget", dependency: "avalonia", name: "Avalonia", category: "UI framework" },
+    TechnologyRule { ecosystem: "nuget", dependency: "communitytoolkit.mvvm", name: "CommunityToolkit.Mvvm", category: "MVVM toolkit" },
+    TechnologyRule { ecosystem: "pub", dependency: "flutter_riverpod", name: "Riverpod", category: "State management" },
+    TechnologyRule { ecosystem: "pub", dependency: "provider", name: "Provider", category: "State management" },
+    TechnologyRule { ecosystem: "pub", dependency: "bloc", name: "BLoC", category: "State management" },
+];
+
+fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Vec<TechnologyInfo>) {
+    let mut dependencies = Vec::<DependencyInfo>::new();
+    for file in files {
+        if file.size > 1024 * 1024 { continue; }
+        let Some(file_name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
+        let lower = file_name.to_ascii_lowercase();
+        let is_manifest = matches!(lower.as_str(),
+            "package.json" | "cargo.toml" | "pyproject.toml" | "pipfile" | "pom.xml" | "go.mod" |
+            "build.gradle" | "build.gradle.kts" | "pubspec.yaml"
+        ) || matches!(
+            file.path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).as_deref(),
+            Some("csproj" | "fsproj" | "vbproj")
+        );
+        if !is_manifest { continue; }
+        let Some(contents) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+        parse_dependency_manifest(file_name, &contents, &mut dependencies);
+    }
+
+    dependencies.sort_by(|a, b| a.ecosystem.cmp(&b.ecosystem)
+        .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        .then_with(|| a.group.cmp(&b.group))
+        .then_with(|| a.manifest.cmp(&b.manifest)));
+    dependencies.dedup_by(|a, b| a.ecosystem == b.ecosystem
+        && a.name.eq_ignore_ascii_case(&b.name)
+        && a.group == b.group && a.manifest == b.manifest);
+
+    let mut technologies = BTreeMap::<String, TechnologyInfo>::new();
+    for dependency in &dependencies {
+        for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
+            rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
+        }) {
+            record_technology(&mut technologies, rule.name, rule.category, "Declared",
+                format!("{} declared in {} ({}){}", dependency.name, dependency.manifest, dependency.group,
+                    dependency.version_requirement.as_deref().map(|v| format!(" · {v}")).unwrap_or_default()));
+        }
+    }
+    record_configured_technologies(files, &mut technologies);
+
+    if let Some(pubspec) = files.iter().find(|file| {
+        file.path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("pubspec.yaml"))
+    }) {
+        if let Some(contents) = read_small_manifest(&pubspec.path, 512 * 1024) {
+            if contents.lines().any(|line| line.trim().eq_ignore_ascii_case("sdk: flutter")) {
+                record_technology(&mut technologies, "Flutter", "UI framework", "Declared",
+                    "Flutter SDK dependency declared in pubspec.yaml".to_owned());
             }
         }
     }
-
-    if project_path.join("vite.config.ts").exists() || project_path.join("vite.config.js").exists() {
-        found.insert("Vite".into());
+    for technology in technologies.values_mut() {
+        technology.evidence.sort();
     }
-    if project_path.join("tailwind.config.js").exists() || project_path.join("tailwind.config.ts").exists() {
-        found.insert("Tailwind CSS".into());
-    }
-    found.into_iter().collect()
+    let technologies = technologies.into_values().collect();
+    (dependencies, technologies)
 }
 
-fn contains_manifest_identifier(text: &str, identifier: &str) -> bool {
-    text.match_indices(identifier).any(|(start, matched)| {
-        let end = start + matched.len();
-        let is_boundary = |character: Option<char>| {
-            character.map(|ch| !(ch.is_ascii_alphanumeric() || ch == '_')).unwrap_or(true)
+fn record_configured_technologies(files: &[FileEntry], technologies: &mut BTreeMap<String, TechnologyInfo>) {
+    for file in files {
+        let Some(name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
+        let lower = name.to_ascii_lowercase();
+        let configured = match lower.as_str() {
+            "project.godot" => Some(("Godot", "Game engine")),
+            "wails.json" | "wails.toml" => Some(("Wails", "Desktop framework")),
+            "angular.json" => Some(("Angular", "Web framework")),
+            "vite.config.js" | "vite.config.ts" | "vite.config.mjs" | "vite.config.mts" | "vite.config.cjs" | "vite.config.cts" => Some(("Vite", "Build tool")),
+            "webpack.config.js" | "webpack.config.ts" | "webpack.config.mjs" | "webpack.config.cjs" => Some(("Webpack", "Build tool")),
+            "tailwind.config.js" | "tailwind.config.ts" | "tailwind.config.cjs" | "tailwind.config.mjs" => Some(("Tailwind CSS", "Styling")),
+            "next.config.js" | "next.config.ts" | "next.config.mjs" | "next.config.mts" => Some(("Next.js", "Web framework")),
+            "astro.config.js" | "astro.config.ts" | "astro.config.mjs" => Some(("Astro", "Web framework")),
+            "nuxt.config.js" | "nuxt.config.ts" => Some(("Nuxt", "Web framework")),
+            "svelte.config.js" | "svelte.config.ts" => Some(("Svelte", "UI framework")),
+            _ => None,
         };
-        is_boundary(text[..start].chars().next_back()) && is_boundary(text[end..].chars().next())
-    })
+        if let Some((technology, category)) = configured {
+            record_technology(technologies, technology, category, "Configured",
+                format!("Configuration file: {name}"));
+        }
+    }
 }
+
+fn record_technology(
+    technologies: &mut BTreeMap<String, TechnologyInfo>,
+    name: &str,
+    category: &str,
+    confidence: &str,
+    evidence: String,
+) {
+    let technology = technologies.entry(name.to_ascii_lowercase()).or_insert_with(|| TechnologyInfo {
+        name: name.to_owned(), category: category.to_owned(),
+        confidence: confidence.to_owned(), evidence: Vec::new(),
+    });
+    if technology.confidence != confidence && !technology.confidence.contains(confidence) {
+        technology.confidence = format!("{} + {confidence}", technology.confidence);
+    }
+    if !technology.evidence.contains(&evidence) { technology.evidence.push(evidence); }
+}
+
+fn dependency_matches_rule(name: &str, rule: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let rule = rule.trim().to_ascii_lowercase();
+    rule.strip_suffix('*').map(|prefix| name.starts_with(prefix)).unwrap_or(name == rule)
+}
+
+fn parse_dependency_manifest(file_name: &str, contents: &str, output: &mut Vec<DependencyInfo>) {
+    let lower = file_name.to_ascii_lowercase();
+    match lower.as_str() {
+        "package.json" => parse_json_dependencies(contents, output),
+        "cargo.toml" => parse_cargo_dependencies(contents, output),
+        "pyproject.toml" => parse_python_dependencies(contents, output),
+        "pipfile" => parse_pipfile_dependencies(contents, output),
+        "pom.xml" => parse_maven_dependencies(contents, output),
+        "go.mod" => parse_go_dependencies(contents, output),
+        "build.gradle" | "build.gradle.kts" => parse_gradle_dependencies(contents, output),
+        "pubspec.yaml" => parse_pub_dependencies(contents, output),
+        _ if [".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower.ends_with(ext)) =>
+            parse_nuget_dependencies(file_name, contents, output),
+        _ => {}
+    }
+}
+
+fn push_dependency(output: &mut Vec<DependencyInfo>, ecosystem: &str, name: &str,
+    version: Option<String>, group: &str, manifest: &str) {
+    let name = name.trim();
+    if name.is_empty() { return; }
+    output.push(DependencyInfo {
+        name: name.to_owned(),
+        version_requirement: version.filter(|value| !value.trim().is_empty()),
+        ecosystem: ecosystem.to_owned(), group: group.to_owned(), manifest: manifest.to_owned(),
+    });
+}
+
+fn parse_json_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(contents) else { return; };
+    for (field, group) in [
+        ("dependencies", "runtime"), ("devDependencies", "development"),
+        ("peerDependencies", "peer"), ("optionalDependencies", "optional"),
+    ] {
+        let Some(table) = json.get(field).and_then(serde_json::Value::as_object) else { continue; };
+        for (name, value) in table {
+            push_dependency(output, "npm", name, value.as_str().map(str::to_owned), group, "package.json");
+        }
+    }
+}
+
+fn parse_cargo_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else { return; };
+    walk_cargo_dependency_tables(&value, "", output);
+}
+
+fn walk_cargo_dependency_tables(value: &toml::Value, path: &str, output: &mut Vec<DependencyInfo>) {
+    let Some(table) = value.as_table() else { return; };
+    for (key, child) in table {
+        let child_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+        let known_dependency_context = path.is_empty() || path == "workspace" || path.starts_with("target.");
+        let group = if known_dependency_context {
+            match key.as_str() {
+                "dependencies" => Some(if path == "workspace" { "workspace" } else { "runtime" }),
+                "dev-dependencies" => Some("development"),
+                "build-dependencies" => Some("build"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(group) = group {
+            if let Some(dependencies) = child.as_table() {
+                for (name, value) in dependencies {
+                    let version = value.as_str().map(str::to_owned)
+                        .or_else(|| value.get("version").and_then(toml::Value::as_str).map(str::to_owned))
+                        .or_else(|| value.get("workspace").and_then(toml::Value::as_bool)
+                            .filter(|enabled| *enabled).map(|_| "workspace".to_owned()));
+                    push_dependency(output, "cargo", name, version, group, "Cargo.toml");
+                }
+            }
+        } else {
+            walk_cargo_dependency_tables(child, &child_path, output);
+        }
+    }
+}
+
+fn parse_python_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else { return; };
+    if let Some(project) = value.get("project") {
+        if let Some(items) = project.get("dependencies").and_then(toml::Value::as_array) {
+            for item in items.iter().filter_map(toml::Value::as_str) {
+                let (name, version) = parse_pep508_requirement(item);
+                push_dependency(output, "pypi", &name, version, "runtime", "pyproject.toml");
+            }
+        }
+        if let Some(groups) = project.get("optional-dependencies").and_then(toml::Value::as_table) {
+            for (group, items) in groups {
+                for item in items.as_array().into_iter().flatten().filter_map(toml::Value::as_str) {
+                    let (name, version) = parse_pep508_requirement(item);
+                    push_dependency(output, "pypi", &name, version, &format!("optional:{group}"), "pyproject.toml");
+                }
+            }
+        }
+    }
+    if let Some(groups) = value.get("dependency-groups").and_then(toml::Value::as_table) {
+        for (group, items) in groups {
+            for item in items.as_array().into_iter().flatten().filter_map(toml::Value::as_str) {
+                let (name, version) = parse_pep508_requirement(item);
+                push_dependency(output, "pypi", &name, version, &format!("group:{group}"), "pyproject.toml");
+            }
+        }
+    }
+    if let Some(poetry) = value.get("tool").and_then(|tool| tool.get("poetry")) {
+        for (table_name, group) in [("dependencies", "runtime"), ("dev-dependencies", "development")] {
+            if let Some(table) = poetry.get(table_name).and_then(toml::Value::as_table) {
+                for (name, specification) in table {
+                    if name.eq_ignore_ascii_case("python") { continue; }
+                    let version = specification.as_str().map(str::to_owned)
+                        .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
+                    push_dependency(output, "pypi", name, version, group, "pyproject.toml");
+                }
+            }
+        }
+        if let Some(groups) = poetry.get("group").and_then(toml::Value::as_table) {
+            for (group_name, group_value) in groups {
+                if let Some(table) = group_value.get("dependencies").and_then(toml::Value::as_table) {
+                    for (name, specification) in table {
+                        let version = specification.as_str().map(str::to_owned)
+                            .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
+                        push_dependency(output, "pypi", name, version,
+                            &format!("poetry:{group_name}"), "pyproject.toml");
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_pep508_requirement(requirement: &str) -> (String, Option<String>) {
+    let value = requirement.trim();
+    let end = value.find(|ch: char| ch.is_ascii_whitespace()
+        || matches!(ch, '[' | '<' | '>' | '=' | '!' | '~' | ';')).unwrap_or(value.len());
+    let name = value[..end].trim().to_owned();
+    let version = value[end..].trim();
+    (name, if version.is_empty() { None } else { Some(version.to_owned()) })
+}
+
+fn parse_pipfile_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else { return; };
+    for (section, group) in [("packages", "runtime"), ("dev-packages", "development")] {
+        if let Some(table) = value.get(section).and_then(toml::Value::as_table) {
+            for (name, specification) in table {
+                let version = specification.as_str().map(str::to_owned)
+                    .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
+                push_dependency(output, "pypi", name, version, group, "Pipfile");
+            }
+        }
+    }
+}
+
+fn parse_maven_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let lower = contents.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(relative) = lower[cursor..].find("<dependency>") {
+        let start = cursor + relative;
+        let Some(end_relative) = lower[start..].find("</dependency>") else { break; };
+        let end = start + end_relative;
+        let block = &contents[start..end];
+        let group_id = xml_element_text(block, "groupId");
+        let artifact_id = xml_element_text(block, "artifactId");
+        let version = xml_element_text(block, "version");
+        let scope = xml_element_text(block, "scope").unwrap_or_else(|| "compile".to_owned());
+        let in_management = lower[..start].rfind("<dependencymanagement")
+            .is_some_and(|opening| lower[..start].rfind("</dependencymanagement>")
+                .map(|closing| opening > closing).unwrap_or(true));
+        if let (Some(group_id), Some(artifact_id)) = (group_id, artifact_id) {
+            let group = if in_management { "managed" } else {
+                match scope.to_ascii_lowercase().as_str() {
+                    "test" => "test",
+                    "provided" | "system" => "provided",
+                    "runtime" => "runtime",
+                    _ => "compile",
+                }
+            };
+            push_dependency(output, "maven", &format!("{group_id}:{artifact_id}"), version, group, "pom.xml");
+        }
+        cursor = end + "</dependency>".len();
+    }
+}
+
+fn parse_go_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let mut in_block = false;
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") { continue; }
+        if trimmed.starts_with("require (") { in_block = true; continue; }
+        if in_block && trimmed == ")" { in_block = false; continue; }
+        let requirement = if let Some(rest) = trimmed.strip_prefix("require ") {
+            Some(rest)
+        } else if in_block { Some(trimmed) } else { None };
+        let Some(requirement) = requirement else { continue; };
+        let fields: Vec<&str> = requirement.split_whitespace().collect();
+        if fields.len() < 2 { continue; }
+        let indirect = requirement.contains("// indirect");
+        push_dependency(output, "go", fields[0], Some(fields[1].to_owned()),
+            if indirect { "indirect" } else { "runtime" }, "go.mod");
+    }
+}
+
+fn parse_gradle_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") { continue; }
+        let lower = trimmed.to_ascii_lowercase();
+        let group = [
+            ("testimplementation", "test"), ("testcompileonly", "test"),
+            ("testruntimeonly", "test"), ("implementation", "runtime"),
+            ("api", "api"), ("compileonly", "compile-only"),
+            ("runtimeonly", "runtime-only"), ("kapt", "build"), ("ksp", "build"),
+        ].iter().find(|(prefix, _)| lower.starts_with(prefix)).map(|(_, group)| *group);
+        if let Some(group) = group {
+            if let Some(coordinate) = quoted_strings(trimmed).into_iter()
+                .find(|value| value.split(':').count() >= 2)
+            {
+                let parts: Vec<&str> = coordinate.split(':').collect();
+                push_dependency(output, "maven", &format!("{}:{}", parts[0], parts[1]),
+                    parts.get(2).map(|value| (*value).to_owned()), group, "Gradle build file");
+            }
+        }
+        if lower.contains("id(") || lower.starts_with("id ") {
+            if let Some(plugin) = quoted_strings(trimmed).into_iter().next() {
+                push_dependency(output, "gradle-plugin", &plugin, None, "plugin", "Gradle settings/build file");
+            }
+        }
+    }
+}
+
+fn parse_nuget_dependencies(file_name: &str, contents: &str, output: &mut Vec<DependencyInfo>) {
+    let lower = contents.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(relative) = lower[cursor..].find("<packagereference") {
+        let start = cursor + relative;
+        let Some(end_relative) = contents[start..].find('>') else { break; };
+        let end = start + end_relative;
+        let tag = &contents[start..=end];
+        let name = xml_attribute(tag, "Include").or_else(|| xml_attribute(tag, "Update"));
+        let mut version = xml_attribute(tag, "Version");
+        if version.is_none() {
+            if let Some(close) = lower[end..].find("</packagereference>") {
+                version = xml_element_text(&contents[end..end + close], "Version");
+            }
+        }
+        if let Some(name) = name {
+            push_dependency(output, "nuget", &name, version, "runtime", file_name);
+        }
+        cursor = end + 1;
+    }
+}
+
+fn xml_attribute(tag: &str, attribute: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let needle = format!("{}=", attribute.to_ascii_lowercase());
+    let index = lower.find(&needle)? + needle.len();
+    let rest = tag[index..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote != '"' && quote != '\'' { return None; }
+    let value = &rest[1..];
+    Some(value[..value.find(quote)?].to_owned())
+}
+
+fn xml_element_text(contents: &str, element: &str) -> Option<String> {
+    let lower = contents.to_ascii_lowercase();
+    let start = lower.find(&format!("<{}>", element.to_ascii_lowercase()))?
+        + element.len() + 2;
+    let end = lower[start..].find(&format!("</{}>", element.to_ascii_lowercase()))? + start;
+    Some(contents[start..end].trim().to_owned())
+}
+
+fn parse_pub_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let mut section: Option<&str> = None;
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') { continue; }
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            section = match trimmed.split_once(':').map(|(key, _)| key.trim()) {
+                Some("dependencies") => Some("runtime"),
+                Some("dev_dependencies") => Some("development"),
+                Some("dependency_overrides") => Some("override"),
+                _ => None,
+            };
+            continue;
+        }
+        let Some(group) = section else { continue; };
+        let Some((name, value)) = trimmed.split_once(':') else { continue; };
+        if matches!(name.trim(), "sdk" | "path" | "git" | "hosted") { continue; }
+        let version = value.trim().trim_matches('"').trim_matches('\'');
+        push_dependency(output, "pub", name.trim(),
+            if version.is_empty() { None } else { Some(version.to_owned()) },
+            group, "pubspec.yaml");
+    }
+}
+
 
 fn analyse_project_files(files: &[FileEntry]) -> (Vec<LanguageStat>, Vec<FileCodeStat>) {
     let analysis_files: Vec<&FileEntry> = files.iter()
@@ -1709,10 +2130,230 @@ mod tests {
     }
 
     #[test]
-    fn manifest_identifier_matching_avoids_substring_false_positives() {
-        assert!(contains_manifest_identifier("{\"react-dom\": \"^19\"}", "react"));
-        assert!(!contains_manifest_identifier("{\"preact\": \"^10\"}", "react"));
-        assert!(!contains_manifest_identifier("{\"vitest\": \"^3\"}", "vite"));
+    fn parses_npm_dependencies_by_group_and_matches_exact_package_names() {
+        let manifest = r#"{
+            "dependencies": {"react": "^19.0.0", "preact": "^10.0.0", "express": "^5"},
+            "devDependencies": {"vite": "^6", "vitest": "^3"},
+            "peerDependencies": {"@angular/core": "^19"}
+        }"#;
+        let mut dependencies = Vec::new();
+        parse_json_dependencies(manifest, &mut dependencies);
+        assert_eq!(dependencies.len(), 6);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "react" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "vite" && dependency.group == "development"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "@angular/core" && dependency.group == "peer"));
+
+        let mut technologies = BTreeMap::new();
+        for dependency in &dependencies {
+            for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
+                rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
+            }) {
+                record_technology(&mut technologies, rule.name, rule.category, "Declared", dependency.name.clone());
+            }
+        }
+        assert!(technologies.contains_key("react"));
+        assert!(technologies.contains_key("vite"));
+        assert!(technologies.contains_key("angular"));
+        assert!(!technologies.contains_key("preact"), "similar package names must not create false positives");
+    }
+
+    #[test]
+    fn parses_cargo_runtime_development_and_target_dependencies() {
+        let manifest = r#"
+[dependencies]
+tokio = "1.38"
+eframe = { version = "0.28", features = ["glow"] }
+
+[dev-dependencies]
+proptest = "1.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = "0.58"
+"#;
+        let mut dependencies = Vec::new();
+        parse_cargo_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "tokio" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "eframe" && dependency.version_requirement.as_deref() == Some("0.28")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "proptest" && dependency.group == "development"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "windows"));
+    }
+
+    #[test]
+    fn parses_python_pep508_and_optional_dependency_groups() {
+        let manifest = r#"
+[project]
+dependencies = ["FastAPI>=0.110", "SQLAlchemy[asyncio]>=2", "pre-commit"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+pydantic = "^2.0"
+
+[tool.poetry.group.dev.dependencies]
+ruff = "^0.9"
+"#;
+        let mut dependencies = Vec::new();
+        parse_python_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "FastAPI" && dependency.version_requirement.as_deref() == Some(">=0.110")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "SQLAlchemy" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "optional:dev"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "pydantic" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "ruff" && dependency.group == "poetry:dev"));
+        assert!(!dependencies.iter().any(|dependency| dependency.name == "python"));
+    }
+
+    #[test]
+    fn parses_pipfile_and_maven_direct_dependency_declarations() {
+        let pipfile = r#"
+[packages]
+django = ">=5"
+requests = "*"
+
+[dev-packages]
+pytest = ">=8"
+"#;
+        let mut python = Vec::new();
+        parse_pipfile_dependencies(pipfile, &mut python);
+        assert!(python.iter().any(|dependency| dependency.name == "django" && dependency.group == "runtime"));
+        assert!(python.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "development"));
+
+        let pom = r#"<project><dependencies>
+            <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId><version>3.3.0</version></dependency>
+            <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10</version><scope>test</scope></dependency>
+        </dependencies><dependencyManagement><dependencies>
+            <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>3.3.0</version><type>pom</type></dependency>
+        </dependencies></dependencyManagement></project>"#;
+        let mut java = Vec::new();
+        parse_maven_dependencies(pom, &mut java);
+        assert!(java.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-starter-web" && dependency.group == "compile"));
+        assert!(java.iter().any(|dependency| dependency.name == "org.junit.jupiter:junit-jupiter" && dependency.group == "test"));
+        assert!(java.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-dependencies" && dependency.group == "managed"));
+    }
+
+    #[test]
+    fn parses_go_direct_and_indirect_dependencies() {
+        let manifest = r#"
+module example.test/service
+
+go 1.23
+
+require (
+    github.com/gin-gonic/gin v1.10.0
+    github.com/example/helper v0.2.0 // indirect
+)
+require github.com/spf13/cobra v1.8.0
+"#;
+        let mut dependencies = Vec::new();
+        parse_go_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/gin-gonic/gin" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/example/helper" && dependency.group == "indirect"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/spf13/cobra"));
+    }
+
+    #[test]
+    fn parses_gradle_coordinates_and_dotnet_package_references() {
+        let gradle = r#"
+plugins { id("org.springframework.boot") version "3.3.0" }
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-web:3.3.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10")
+}
+"#;
+        let mut dependencies = Vec::new();
+        parse_gradle_dependencies(gradle, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-starter-web" && dependency.version_requirement.as_deref() == Some("3.3.0")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.junit.jupiter:junit-jupiter" && dependency.group == "test"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.springframework.boot" && dependency.group == "plugin"));
+
+        let csproj = r#"<Project><ItemGroup><PackageReference Include="Avalonia" Version="11.0.0" /><PackageReference Include="Microsoft.EntityFrameworkCore"><Version>8.0.1</Version></PackageReference></ItemGroup></Project>"#;
+        let mut nuget = Vec::new();
+        parse_nuget_dependencies("App.csproj", csproj, &mut nuget);
+        assert!(nuget.iter().any(|dependency| dependency.name == "Avalonia" && dependency.version_requirement.as_deref() == Some("11.0.0")));
+        assert!(nuget.iter().any(|dependency| dependency.name == "Microsoft.EntityFrameworkCore" && dependency.version_requirement.as_deref() == Some("8.0.1")));
+    }
+
+    #[test]
+    fn parses_pub_dependencies_without_treating_sdk_keys_as_packages() {
+        let manifest = r#"
+name: sample
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.5.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  mocktail: ^1.0.0
+"#;
+        let mut dependencies = Vec::new();
+        parse_pub_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "flutter"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "flutter_riverpod" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "mocktail" && dependency.group == "development"));
+        assert!(!dependencies.iter().any(|dependency| dependency.name == "sdk"));
+    }
+
+    #[test]
+    fn technology_detection_uses_manifest_and_configuration_evidence() {
+        let workspace = TestWorkspace::new();
+        workspace.write("web/package.json", r#"{"dependencies":{"react":"^19"},"devDependencies":{"vite":"^6"}}"#);
+        workspace.write("web/vite.config.ts", "export default {};\n");
+        workspace.write("web/src/main.ts", "export const app = true;\n");
+        workspace.write("web/src/view.ts", "export const view = true;\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        let project = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("web"))
+            .expect("manifest-backed web project should be discovered");
+        assert!(project.dependencies.iter().any(|dependency| dependency.name == "react"));
+        assert!(project.dependencies.iter().any(|dependency| dependency.name == "vite"));
+        let react = project.technologies.iter().find(|technology| technology.name == "React").unwrap();
+        let vite = project.technologies.iter().find(|technology| technology.name == "Vite").unwrap();
+        assert!(react.confidence.contains("Declared"));
+        assert!(react.evidence.iter().any(|evidence| evidence.contains("package.json")));
+        assert!(vite.confidence.contains("Declared") && vite.confidence.contains("Configured"));
+        assert!(vite.evidence.iter().any(|evidence| evidence.contains("vite.config.ts")));
+        assert!(project.frameworks.contains(&"React".to_owned()));
+        assert!(project.frameworks.contains(&"Vite".to_owned()));
+
+        let second = scan_test_workspace(workspace.path(), Some(snapshot.clone()));
+        assert_eq!(second.cache_hits, 1);
+        let cached = second.projects.iter().find(|item| item.path == project.path).unwrap();
+        assert_eq!(cached.dependencies.len(), project.dependencies.len());
+        assert_eq!(cached.technologies.len(), project.technologies.len());
+        assert_eq!(cached.technologies, project.technologies);
+
+        let mut schema_seven = snapshot.clone();
+        schema_seven.schema_version = 7;
+        let rebuilt = scan_test_workspace(workspace.path(), Some(schema_seven));
+        assert_eq!(rebuilt.cache_hits, 0, "schema-seven snapshots must be re-analysed for dependency intelligence");
+    }
+
+    #[test]
+    fn requirements_txt_is_not_opened_as_a_dependency_inventory() {
+        let mut dependencies = Vec::new();
+        parse_dependency_manifest("requirements.txt", "Django>=5\nFastAPI>=0.1\n", &mut dependencies);
+        assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn technology_registry_recognises_gradle_plugins_without_substring_scanning() {
+        let mut dependencies = Vec::new();
+        parse_gradle_dependencies(
+            r#"plugins { id("org.springframework.boot") version "3.3.0" }"#,
+            &mut dependencies,
+        );
+        let mut technologies = BTreeMap::new();
+        for dependency in &dependencies {
+            for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
+                rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
+            }) {
+                record_technology(&mut technologies, rule.name, rule.category, "Declared", dependency.name.clone());
+            }
+        }
+        assert!(technologies.contains_key("spring boot"));
     }
 
     #[test]
@@ -2149,7 +2790,7 @@ mod tests {
         assert_eq!(snapshot.traversal_duration_ms, 0);
         assert_eq!(snapshot.project_grouping_duration_ms, 0);
         assert_eq!(snapshot.analysis_duration_ms, 0);
-        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 7);
+        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 8);
 
         let legacy_project: ProjectInfo = serde_json::from_str(
             r#"{"name":"Legacy","path":"D:/Legacy","kind":"Rust project","markers":[],"frameworks":[],"is_git":false,"git_root":null,"is_collection":false,"files":1,"total_bytes":24,"code_lines":2,"dominant_language":"Rust","languages":[],"last_modified_unix":null}"#
@@ -2158,6 +2799,8 @@ mod tests {
         assert!(!legacy_project.is_workspace);
         assert!(legacy_project.workspace_root.is_none());
         assert!(legacy_project.workspace_members.is_empty());
+        assert!(legacy_project.dependencies.is_empty());
+        assert!(legacy_project.technologies.is_empty());
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {

@@ -33,6 +33,26 @@ pub struct FileCodeStat {
     pub bytes: u64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyInfo {
+    pub name: String,
+    pub version_requirement: Option<String>,
+    pub ecosystem: String,
+    pub group: String,
+    pub manifest: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TechnologyInfo {
+    pub name: String,
+    pub category: String,
+    /// "Declared" when found in a dependency manifest, or "Configured" when
+    /// identified by a dedicated project configuration file.
+    pub confidence: String,
+    /// Human-readable evidence that supports this technology identification.
+    pub evidence: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProjectInfo {
     pub name: String,
@@ -52,6 +72,12 @@ pub struct ProjectInfo {
     #[serde(default)]
     pub workspace_members: Vec<PathBuf>,
     pub frameworks: Vec<String>,
+    /// Direct package declarations found in bounded project manifests.
+    #[serde(default)]
+    pub dependencies: Vec<DependencyInfo>,
+    /// Frameworks, runtimes and tools supported by explicit manifest/config evidence.
+    #[serde(default)]
+    pub technologies: Vec<TechnologyInfo>,
     pub is_git: bool,
     pub git_root: Option<PathBuf>,
     pub is_collection: bool,
