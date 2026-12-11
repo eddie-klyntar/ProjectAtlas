@@ -4,6 +4,137 @@
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
+## ProjectAtlas 0.2.0 — Visual overhaul roadmap
+
+**Status: planned beta programme.** Version 0.2.0 will introduce a new visual identity through five deliberate, sequential phases. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
+
+The objective is not to ship a collection of recoloured copies. Every theme must have a recognisable visual identity, every style must have a genuinely different component treatment, and the two systems must work independently.
+
+### Welcome experience and guided introduction
+
+The 0.2.0 experience begins with a polished welcome screen and guided product tour. It should feel like an intentional part of ProjectAtlas, not a generic message box or an unstyled startup dialog.
+
+The introduction will explain the application's purpose and guide new users through the main capabilities:
+
+- Selecting scan roots and understanding scan scope.
+- Discovering projects, workspaces and nested project relationships.
+- Reading language statistics, dominant-language information and source-file metrics.
+- Exploring frameworks, technologies and declared dependencies.
+- Using the project catalogue, project profiles, repositories and available exports.
+- Understanding scan progress, cancellation, diagnostics and local snapshot behaviour.
+
+The welcome experience should use considered composition, strong typography, useful visual examples and clear actions. The guided tour should be available again after initial onboarding so users can revisit it when needed.
+
+### The difference between Themes and Styles
+
+Themes and Styles are separate settings and separate design-system layers. They must never be bundled into one preset or treated as synonyms.
+
+**Themes define visual appearance.** They control the colour system and visual treatment: application and surface backgrounds, foregrounds, muted text, accent colours, semantic colours, borders, selection and focus states, and contrast relationships. A theme establishes the atmosphere and visual identity.
+
+**Styles define component construction.** They control the shape and structural treatment of reusable UI elements: corner geometry, border weight, component proportions, padding, spacing, button and input construction, card and panel framing, separators, and other repeatable component rules. A style establishes how the interface is physically composed.
+
+A selected theme must be usable with any selected style. Changing the theme must not silently change component geometry; changing the style must not replace the active palette. The catalogue should avoid near-duplicates that amount to a small accent-colour or corner-radius adjustment.
+
+### Initial planned catalogue: 20 independent presets
+
+The initial 0.2.0 catalogue is planned to contain **10 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
+
+#### Themes — 10 visual identities
+
+| Theme | Visual direction |
+|---|---|
+| **Carbon Night** | Deep graphite surfaces, quiet off-white text and a restrained electric-teal accent. A neutral, focused dark workspace with clear luminance hierarchy. |
+| **Arctic Light** | Cool near-white surfaces, crisp navy text and glacial-blue accents. A bright, clean identity with cool contrast rather than warm paper tones. |
+| **Terminal Phosphor** | Near-black foundations, phosphor-green emphasis and carefully limited amber status colours. A terminal-inspired palette with unmistakable luminous signals. |
+| **Ember Forge** | Warm charcoal, copper and molten-orange accents with warm neutral text. An industrial, heat-and-metal visual atmosphere. |
+| **Deep Current** | Midnight-blue surfaces, oceanic cyan and cool steel-blue secondary tones. A deep blue identity distinct from neutral graphite and green terminal palettes. |
+| **Paper Ledger** | Warm ivory and parchment surfaces, ink-like text, and muted archival red and blue accents. A calm, document-oriented light identity. |
+| **Mineral Slate** | Stone and blue-grey surfaces with understated mineral-green accents. A low-saturation, natural neutral palette distinct from both Arctic and Paper. |
+| **Violet Circuit** | Deep plum and indigo foundations with electric-violet and lilac signals. A high-contrast, deliberately chromatic digital identity. |
+| **Solar Brass** | Light sand and pale-gold surfaces, dark bronze text and brass/amber accents. A warm luminous identity, not simply another white theme. |
+| **Signal Red** | Strong neutral black-and-white foundations with confident signal-red emphasis and restrained warning/status colours. A direct, high-contrast identity built around one unmistakable signal colour. |
+
+Each theme must define a complete, accessible palette, including readable text, disabled states, selections, focus indicators, borders and semantic status colours. The visual identity must remain consistent across every page and control.
+
+#### Styles — 10 component systems
+
+| Style | Structural direction |
+|---|---|
+| **Neo-Brutalist** | Hard-edged geometry, assertive borders, block-like surfaces and deliberately visible component boundaries. |
+| **Swiss Grid** | Disciplined alignment, precise spacing, modular proportions and fine, consistent separators. The structure should feel measured and systematic. |
+| **Editorial** | Asymmetric component groupings, generous breathing room, clear content framing and strong separation between primary and supporting regions. |
+| **Industrial Panel** | Reinforced panel edges, utility rails, functional control groups and robust, instrument-like component framing. |
+| **Soft Modular** | Rounded component geometry, generous padding, softly grouped surfaces and smooth transitions between related controls. |
+| **Sharp Utility** | Square corners, restrained borders, compact component framing and minimal decorative treatment. |
+| **Compact Command** | Space-efficient controls, tight vertical rhythm, compact panels and a high-information-density component system for frequent interaction. |
+| **Technical Blueprint** | Measured outlines, grid-aware framing, precise dividers and technical annotation areas that make component boundaries explicit. |
+| **Instrument Deck** | Segmented control bays, inset readout areas, dedicated status strips and meter-like housings for data-oriented components. |
+| **Classic Desktop** | Familiar desktop-software conventions, clearly framed panes, conventional control proportions and practical, predictable component geometry. |
+
+Styles must define coherent rules for buttons, inputs, cards, panels, tabs, tables, menus, tooltips, badges, dialogs, navigation items and data containers. Each style should be recognisable from its component construction even before a theme's colours are considered.
+
+### The five beta phases
+
+The work will progress through these five phases in order. Each phase establishes and validates one layer before the next begins.
+
+#### Phase 1 — Theme system
+
+Introduce the 10 independent themes and the theme-selection experience in Settings. Establish complete semantic colour tokens for backgrounds, surfaces, text, accents, borders, selection, focus, and status states.
+
+At this stage, the existing sidebar, navigation, page composition, dashboard structure and statistics arrangement remain in place. The purpose is to transform the visual atmosphere without redesigning the application's information architecture.
+
+#### Phase 2 — Style system
+
+Introduce the 10 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
+
+The selected style must combine with every theme. The existing macro-layout and page hierarchy remain intact; this phase changes how existing components are constructed, not where the application's major sections live.
+
+#### Phase 3 — Typography system
+
+Give typography its own deliberate design pass. Establish a considered type scale and consistent roles for page titles, section headings, body text, supporting descriptions, labels, metadata, code-related text and numerical statistics.
+
+Refine font choices, weights, line heights, letter spacing, alignment and numeric presentation. Typography must improve readability and hierarchy without prematurely rearranging the dashboard or changing the sidebar structure.
+
+#### Phase 4 — Iconography and application identity
+
+Replace and unify the icon system across the application. This includes navigation symbols, toolbar actions, controls, status indicators, empty states and other in-app iconography—not just the main executable icon.
+
+Redesign the ProjectAtlas application icon and logo treatment as part of the same identity pass. Icons must use consistent sizing, visual weight, alignment and meaning across all themes and styles.
+
+The existing navigation structure remains in place during this phase; its final structural replacement is reserved for Phase 5.
+
+#### Phase 5 — Complete interface and information-architecture overhaul
+
+This is the major structural transformation. Once themes, styles, typography and iconography are established, redesign the application around the new visual system.
+
+The phase includes:
+
+- Replacing the existing sidebar and redesigning the primary navigation experience.
+- Reworking the dashboard and Overview page composition.
+- Giving important statistics and workspace metrics a stronger, deliberate hierarchy.
+- Redesigning how totals, rankings, language breakdowns, project activity and scan diagnostics are presented.
+- Rebuilding data visualisations, metric panels, summaries and supporting information layouts.
+- Refining project catalogue, project profile, repository and settings page compositions.
+- Improving interaction flow, page density, discoverability and the relationship between primary and secondary information.
+
+The dashboard must become more informative and visually compelling, not merely more decorative. Statistics should be easy to interpret, important information should be prominent, and supporting detail should remain accessible without competing with the primary metrics.
+
+### Delivery and design rules
+
+- The five phases are an ordered beta programme within the 0.2.0 visual-overhaul effort, not five unrelated application redesigns.
+- Phases 1–4 preserve the existing macro-layout, sidebar and information architecture while progressively replacing the visual design system.
+- Phase 5 is the point at which the sidebar, dashboard, page composition and information hierarchy are structurally redesigned.
+- Themes and Styles remain independent, separately selectable settings. Every theme/style combination must be coherent and usable.
+- All 20 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
+- The welcome experience is part of the 0.2.0 introduction and must be visually polished, informative and replayable.
+- Each phase should be implemented and validated as a distinct milestone before progressing to the next. The full overhaul should not be forced into one unreviewable change.
+
+**Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
+
+**Roadmap status:** This section records the planned direction and initial 20-preset catalogue. It does not claim that the 0.2.0 themes, styles, onboarding or redesigned interface have already been implemented.
+
+---
+
 ## What is in 0.1.9
 
 - Parallel directory traversal now batches discovered file metadata in worker-local buffers of 256 entries before appending to the shared inventory, reducing shared-mutex locking on large scans.
