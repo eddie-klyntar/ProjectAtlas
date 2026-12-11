@@ -318,6 +318,10 @@ pub fn scan_roots(
             .saturating_add(root_prefiltered)
             .saturating_add(root_oversized);
 
+        let mut candidates = candidates;
+        discover_heuristic_candidates(root, &files, &mut candidates);
+        apply_workspace_relationships(&files, &mut candidates);
+
         let mut grouped = HashMap::<PathBuf, Vec<FileEntry>>::new();
         let mut loose_files = Vec::<FileEntry>::new();
         for file in files {
@@ -338,7 +342,6 @@ pub fn scan_roots(
             }
         }
 
-        let mut candidates = candidates;
         if is_drive_root_path(root) {
             // Do not merge tens of thousands of unrelated drive-level files into
             // one synthetic "project". Users can add a narrower folder as a root
@@ -522,6 +525,480 @@ pub fn scan_roots(
         snapshot.worker_threads
     )));
     Ok(snapshot)
+}
+
+
+fn read_small_manifest(path: &Path, max_bytes: u64) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn nearest_candidate_ancestor(path: &Path, root: &Path, candidates: &BTreeMap<PathBuf, ProjectCandidate>) -> Option<PathBuf> {
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        if candidates.contains_key(directory) {
+            return Some(directory.to_path_buf());
+        }
+        if directory == root { break; }
+        ancestor = directory.parent();
+    }
+    None
+}
+
+fn heuristic_entrypoint(path: &Path) -> Option<(&'static str, PathBuf)> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let reason = match name.as_str() {
+        "main.py" => "Python entry point: main.py",
+        "app.py" => "Python entry point: app.py",
+        "manage.py" => "Django-style entry point: manage.py",
+        "main.rs" => "Rust entry point: main.rs",
+        "main.go" => "Go entry point: main.go",
+        "main.ts" => "TypeScript entry point: main.ts",
+        "main.js" => "JavaScript entry point: main.js",
+        "index.ts" => "TypeScript entry point: index.ts",
+        "index.js" => "JavaScript entry point: index.js",
+        "program.cs" => ".NET entry point: Program.cs",
+        _ if name.starts_with("vite.config.") || name.starts_with("next.config.")
+            || name.starts_with("webpack.config.") || name == "angular.json" =>
+            "Build configuration with adjacent source layout",
+        _ => return None,
+    };
+    let parent = path.parent()?;
+    let project_root = if parent.file_name().is_some_and(|part| part.to_string_lossy().eq_ignore_ascii_case("src")) {
+        parent.parent().unwrap_or(parent).to_path_buf()
+    } else {
+        parent.to_path_buf()
+    };
+    Some((reason, project_root))
+}
+
+fn discover_heuristic_candidates(
+    scan_root: &Path,
+    files: &[FileEntry],
+    candidates: &mut BTreeMap<PathBuf, ProjectCandidate>,
+) {
+    let mut evidence = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+
+    for file in files {
+        if !file.analysis_eligible || !is_primary_source_path(&file.path) {
+            continue;
+        }
+        if nearest_candidate_ancestor(&file.path, scan_root, candidates).is_some() {
+            continue;
+        }
+        let Some((reason, project_root)) = heuristic_entrypoint(&file.path) else {
+            continue;
+        };
+        if !project_root.starts_with(scan_root) {
+            continue;
+        }
+        evidence.entry(project_root).or_default().insert(reason.to_owned());
+    }
+
+    let mut inferred = Vec::<(PathBuf, BTreeSet<String>)>::new();
+    for (project_root, reasons) in evidence {
+        if candidates.contains_key(&project_root) {
+            continue;
+        }
+        if project_root == scan_root
+            && candidates.keys().any(|path| path != scan_root && path.starts_with(scan_root))
+        {
+            continue;
+        }
+
+        let source_count = files.iter()
+            .filter(|file| file.analysis_eligible
+                && is_primary_source_path(&file.path)
+                && file.path.starts_with(&project_root)
+                && nearest_candidate_ancestor(&file.path, scan_root, candidates).is_none())
+            .count();
+        if source_count < 2 {
+            continue;
+        }
+        inferred.push((project_root, reasons));
+    }
+
+    for (project_root, reasons) in inferred {
+        let source_count = files.iter().filter(|file| file.analysis_eligible
+            && is_primary_source_path(&file.path)
+            && file.path.starts_with(&project_root)).count();
+        let candidate = candidates.entry(project_root).or_default();
+        candidate.markers.insert("Heuristic project layout".to_owned());
+        candidate.discovery_reasons.extend(reasons);
+        candidate.discovery_reasons.insert(format!(
+            "Heuristic evidence: {source_count} recognised source files share an entry-point project layout"
+        ));
+    }
+}
+
+fn apply_workspace_relationships(
+    files: &[FileEntry],
+    candidates: &mut BTreeMap<PathBuf, ProjectCandidate>,
+) {
+    let declarations = collect_workspace_declarations(files, candidates);
+    let mut relationships = Vec::<(PathBuf, PathBuf, &'static str)>::new();
+
+    for declaration in declarations {
+        if !candidates.contains_key(&declaration.root) {
+            continue;
+        }
+        if let Some(workspace_candidate) = candidates.get_mut(&declaration.root) {
+            workspace_candidate.is_workspace = true;
+            workspace_candidate.markers.insert(format!("{} workspace", declaration.ecosystem));
+            workspace_candidate.discovery_reasons.insert(format!(
+                "Workspace declaration: {} manifest",
+                declaration.ecosystem
+            ));
+        }
+
+        let mut member_paths = BTreeSet::<PathBuf>::new();
+        for candidate_path in candidates.keys() {
+            if candidate_path == &declaration.root || !candidate_path.starts_with(&declaration.root) {
+                continue;
+            }
+            let Ok(relative) = candidate_path.strip_prefix(&declaration.root) else { continue; };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let excluded = declaration.excludes.iter()
+                .any(|pattern| workspace_path_matches(pattern, &relative));
+            if !excluded && declaration.members.iter()
+                .any(|pattern| workspace_path_matches(pattern, &relative))
+            {
+                member_paths.insert(candidate_path.clone());
+            }
+        }
+        for explicit_path in &declaration.member_paths {
+            if explicit_path != &declaration.root && candidates.contains_key(explicit_path) {
+                member_paths.insert(explicit_path.clone());
+            }
+        }
+
+        if let Some(workspace_candidate) = candidates.get_mut(&declaration.root) {
+            workspace_candidate.workspace_members.extend(member_paths.iter().cloned());
+        }
+        for member in member_paths {
+            relationships.push((member, declaration.root.clone(), declaration.ecosystem));
+        }
+    }
+
+    relationships.sort_by_key(|(member, workspace, _)| (member.components().count(), workspace.components().count()));
+    for (member, workspace, ecosystem) in relationships {
+        if let Some(candidate) = candidates.get_mut(&member) {
+            let replace = candidate.workspace_root.as_ref()
+                .map(|current| workspace.components().count() > current.components().count())
+                .unwrap_or(true);
+            if replace {
+                candidate.workspace_root = Some(workspace.clone());
+            }
+            candidate.discovery_reasons.insert(format!(
+                "Declared member of {} workspace: {}",
+                ecosystem,
+                workspace.display()
+            ));
+        }
+    }
+}
+
+fn collect_workspace_declarations(
+    files: &[FileEntry],
+    candidates: &BTreeMap<PathBuf, ProjectCandidate>,
+) -> Vec<WorkspaceDeclaration> {
+    let mut declarations = Vec::<WorkspaceDeclaration>::new();
+
+    for root in candidates.keys() {
+        for file in files.iter().filter(|file| file.path.parent() == Some(root.as_path())) {
+            let name = file.path.file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            match name.as_str() {
+                "cargo.toml" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    if !has_toml_section(&text, "workspace") { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Cargo",
+                        members: toml_array_values(&text, "workspace", "members"),
+                        excludes: toml_array_values(&text, "workspace", "exclude"),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "package.json" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { continue; };
+                    let Some(workspaces) = json.get("workspaces") else { continue; };
+                    let packages = if let Some(array) = workspaces.as_array() {
+                        array.iter().filter_map(|value| value.as_str().map(str::to_owned)).collect::<Vec<_>>()
+                    } else {
+                        workspaces.get("packages")
+                            .and_then(serde_json::Value::as_array)
+                            .map(|array| array.iter().filter_map(|value| value.as_str().map(str::to_owned)).collect())
+                            .unwrap_or_default()
+                    };
+                    if packages.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Node.js",
+                        members: packages,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "pnpm-workspace.yaml" => {
+                    let Some(text) = read_small_manifest(&file.path, 256 * 1024) else { continue; };
+                    let packages = yaml_string_list(&text, "packages");
+                    if packages.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "pnpm",
+                        members: packages,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "go.work" => {
+                    let Some(text) = read_small_manifest(&file.path, 256 * 1024) else { continue; };
+                    let members = parse_go_work_uses(&text);
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Go",
+                        members,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "settings.gradle" | "settings.gradle.kts" => {
+                    let Some(text) = read_small_manifest(&file.path, 512 * 1024) else { continue; };
+                    let members = parse_gradle_includes(&text);
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Gradle",
+                        members,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                _ if file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("sln")) => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let member_paths = parse_solution_project_paths(&text, root);
+                    if member_paths.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: ".NET solution",
+                        members: Vec::new(),
+                        excludes: Vec::new(),
+                        member_paths,
+                    });
+                }
+                "pyproject.toml" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let members = toml_array_values(&text, "tool.uv.workspace", "members");
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Python / uv",
+                        members,
+                        excludes: toml_array_values(&text, "tool.uv.workspace", "exclude"),
+                        member_paths: Vec::new(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    declarations
+}
+
+fn has_toml_section(text: &str, section: &str) -> bool {
+    let expected = format!("[{section}]");
+    text.lines().any(|line| line.trim().eq_ignore_ascii_case(&expected))
+}
+
+fn toml_array_values(text: &str, section: &str, key: &str) -> Vec<String> {
+    let mut in_section = false;
+    let mut collecting = false;
+    let mut buffer = String::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if collecting { break; }
+            in_section = trimmed[1..trimmed.len() - 1].trim() == section;
+            continue;
+        }
+        if !in_section { continue; }
+        if !collecting {
+            let Some((found_key, value)) = trimmed.split_once('=') else { continue; };
+            if found_key.trim() != key { continue; }
+            buffer.push_str(value);
+            collecting = true;
+        } else {
+            buffer.push_str(trimmed);
+        }
+        if buffer.contains(']') { break; }
+    }
+    quoted_strings(&buffer)
+}
+
+fn yaml_string_list(text: &str, key: &str) -> Vec<String> {
+    let mut found = false;
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !found {
+            if trimmed == format!("{key}:") { found = true; }
+            continue;
+        }
+        if !line.starts_with(char::is_whitespace) && !trimmed.starts_with('-') {
+            break;
+        }
+        if let Some(value) = trimmed.strip_prefix('-') {
+            let value = value.trim().trim_matches('"').trim_matches('\'');
+            if !value.is_empty() { values.push(value.to_owned()); }
+        }
+    }
+    values
+}
+
+fn parse_go_work_uses(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("use") && trimmed.ends_with('(') {
+            in_block = true;
+            continue;
+        }
+        if in_block && trimmed == ")" {
+            in_block = false;
+            continue;
+        }
+        if in_block {
+            let value = trimmed.trim_matches('"').trim_matches(char::from(96));
+            if !value.is_empty() && !value.starts_with("//") { values.push(value.to_owned()); }
+        } else if let Some(value) = trimmed.strip_prefix("use ") {
+            let value = value.trim().trim_matches('"').trim_matches(char::from(96));
+            if !value.is_empty() { values.push(value.to_owned()); }
+        }
+    }
+    values
+}
+
+fn parse_gradle_includes(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !(trimmed.starts_with("include(") || trimmed.starts_with("include ")
+            || trimmed.starts_with("includeBuild(") || trimmed.starts_with("includeBuild ")) {
+            continue;
+        }
+        for value in quoted_strings(trimmed) {
+            let path = value.trim_start_matches(':').replace(':', "/");
+            if !path.is_empty() { values.push(path); }
+        }
+    }
+    values
+}
+
+fn parse_solution_project_paths(text: &str, root: &Path) -> Vec<PathBuf> {
+    let mut result = BTreeSet::new();
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if ![".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower.contains(ext)) {
+            continue;
+        }
+        for value in quoted_strings(line) {
+            let lower_value = value.to_ascii_lowercase();
+            if [".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower_value.ends_with(ext)) {
+                let full = root.join(&value);
+                let project_dir = full.parent().unwrap_or(root).canonicalize()
+                    .unwrap_or_else(|_| full.parent().unwrap_or(root).to_path_buf());
+                result.insert(project_dir);
+                break;
+            }
+        }
+    }
+    result.into_iter().collect()
+}
+
+fn quoted_strings(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut delimiter = None;
+    let mut current = String::new();
+    let mut escaped = false;
+    for character in text.chars() {
+        if let Some(active) = delimiter {
+            if escaped {
+                current.push(character);
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == active {
+                if !current.is_empty() { values.push(std::mem::take(&mut current)); }
+                delimiter = None;
+            } else {
+                current.push(character);
+            }
+        } else if character == '"' || character == '\'' {
+            delimiter = Some(character);
+        }
+    }
+    values
+}
+
+fn workspace_path_matches(pattern: &str, relative_path: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./").replace('\\', "/");
+    let relative_path = relative_path.trim_start_matches("./").replace('\\', "/");
+    if pattern.is_empty() || relative_path.is_empty() { return false; }
+    let pattern_parts: Vec<&str> = pattern.split('/').filter(|part| !part.is_empty()).collect();
+    let path_parts: Vec<&str> = relative_path.split('/').filter(|part| !part.is_empty()).collect();
+    glob_path_parts_match(&pattern_parts, &path_parts)
+}
+
+fn glob_path_parts_match(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.is_empty() { return path.is_empty(); }
+    if pattern[0] == "**" {
+        return glob_path_parts_match(&pattern[1..], path)
+            || (!path.is_empty() && glob_path_parts_match(pattern, &path[1..]));
+    }
+    !path.is_empty()
+        && wildcard_segment_matches(pattern[0], path[0])
+        && glob_path_parts_match(&pattern[1..], &path[1..])
+}
+
+fn wildcard_segment_matches(pattern: &str, value: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let value: Vec<char> = value.chars().collect();
+    let (mut pattern_index, mut value_index) = (0usize, 0usize);
+    let mut star_index: Option<usize> = None;
+    let mut star_value_index = 0usize;
+
+    while value_index < value.len() {
+        if pattern_index < pattern.len() && pattern[pattern_index] == value[value_index] {
+            pattern_index += 1;
+            value_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+            star_index = Some(pattern_index);
+            pattern_index += 1;
+            star_value_index = value_index;
+        } else if let Some(star) = star_index {
+            pattern_index = star + 1;
+            star_value_index += 1;
+            value_index = star_value_index;
+        } else {
+            return false;
+        }
+    }
+    while pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
 }
 
 fn looks_like_static_web_project(index_file: &Path, scan_root: &Path) -> bool {
