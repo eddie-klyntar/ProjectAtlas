@@ -826,7 +826,7 @@ fn collect_workspace_declarations(
                     extension.eq_ignore_ascii_case("sln") || extension.eq_ignore_ascii_case("slnx")
                 }) => {
                     let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
-                    let member_paths = parse_solution_project_paths(&text, root);
+                    let member_paths = parse_solution_project_paths(&text, &root);
                     if member_paths.is_empty() { continue; }
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
@@ -1396,7 +1396,7 @@ fn classify_project(
     }
 
     if joined.contains("heuristic project layout") {
-        let evidence = candidate.discovery_reasons.join(" ").to_lowercase();
+        let evidence = candidate.discovery_reasons.iter().cloned().collect::<Vec<_>>().join(" ").to_lowercase();
         if evidence.contains("python entry point") { return "Python application (heuristic)".to_owned(); }
         if evidence.contains("rust entry point") { return "Rust application (heuristic)".to_owned(); }
         if evidence.contains("go entry point") { return "Go application (heuristic)".to_owned(); }
