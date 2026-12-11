@@ -347,7 +347,7 @@ pub fn scan_roots(
                 (project_path, candidate, assigned_files)
             })
             .collect();
-        snapshot.project_discovery_duration_ms = snapshot.project_discovery_duration_ms.saturating_add(
+        snapshot.project_grouping_duration_ms = snapshot.project_grouping_duration_ms.saturating_add(
             discovery_started.elapsed().as_millis().min(u64::MAX as u128) as u64
         );
         let candidate_count = candidate_items.len();
@@ -1124,7 +1124,7 @@ mod tests {
         assert_snapshot_totals_match_projects(&first);
         assert_eq!(first.diagnostics_version, 1);
         let measured_phases = first.traversal_duration_ms
-            .saturating_add(first.project_discovery_duration_ms)
+            .saturating_add(first.project_grouping_duration_ms)
             .saturating_add(first.analysis_duration_ms);
         assert!(measured_phases <= first.scan_duration_ms);
         let project = first.projects.iter()
@@ -1240,7 +1240,7 @@ mod tests {
         assert_eq!(snapshot.oversized_files, 0);
         assert_eq!(snapshot.diagnostics_version, 0);
         assert_eq!(snapshot.traversal_duration_ms, 0);
-        assert_eq!(snapshot.project_discovery_duration_ms, 0);
+        assert_eq!(snapshot.project_grouping_duration_ms, 0);
         assert_eq!(snapshot.analysis_duration_ms, 0);
     }
 
