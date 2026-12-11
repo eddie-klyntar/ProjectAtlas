@@ -2138,7 +2138,7 @@ mod tests {
         }"#;
         let mut dependencies = Vec::new();
         parse_json_dependencies(manifest, &mut dependencies);
-        assert_eq!(dependencies.len(), 5);
+        assert_eq!(dependencies.len(), 6);
         assert!(dependencies.iter().any(|dependency| dependency.name == "react" && dependency.group == "runtime"));
         assert!(dependencies.iter().any(|dependency| dependency.name == "vite" && dependency.group == "development"));
         assert!(dependencies.iter().any(|dependency| dependency.name == "@angular/core" && dependency.group == "peer"));
