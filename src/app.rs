@@ -694,6 +694,11 @@ finally in one view.").size(27.0).strong().color(TEXT));
                                             .color(MUTED).size(9.0));
                                         ui.label(RichText::new(project.path.display().to_string())
                                             .color(MUTED).size(8.0));
+                                        ui.horizontal_wrapped(|ui| {
+                                            if project.is_workspace { tag(ui, "WORKSPACE", AMBER); }
+                                            if project.workspace_root.is_some() { tag(ui, "MEMBER", PURPLE); }
+                                            if project.is_collection { tag(ui, "COLLECTION", BLUE); }
+                                        });
                                     });
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         ui.vertical(|ui| {
@@ -717,14 +722,23 @@ finally in one view.").size(27.0).strong().color(TEXT));
 
             panel(&mut columns[1], "PROJECT PROFILE", "Technology, source footprint and project evidence", |ui| {
                 if let Some(project) = selected_project.as_ref() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&project.name).size(18.0).strong().color(TEXT));
-                        if project.is_collection { tag(ui, "SCRIPT COLLECTION", AMBER); }
+                        if project.is_workspace { tag(ui, "WORKSPACE", AMBER); }
+                        if project.workspace_root.is_some() { tag(ui, "WORKSPACE MEMBER", PURPLE); }
+                        if project.is_collection { tag(ui, "SCRIPT COLLECTION", BLUE); }
                     });
                     ui.label(RichText::new(&project.kind).size(10.0).color(CYAN));
                     ui.add_space(8.0);
 
                     detail_row(ui, "Location", &project.path.display().to_string());
+                    detail_row(ui, "Project role", if project.is_workspace { "Workspace root" } else if project.workspace_root.is_some() { "Workspace member" } else if project.is_collection { "Loose source collection" } else { "Standalone project" });
+                    if let Some(workspace_root) = &project.workspace_root {
+                        detail_row(ui, "Parent workspace", &workspace_root.display().to_string());
+                    }
+                    if project.is_workspace {
+                        detail_row(ui, "Declared members", &project.workspace_members.len().to_string());
+                    }
                     detail_row(ui, "Indexed source files", &format_number(project.files as u64));
                     detail_row(ui, "Project footprint", &format_bytes(project.total_bytes));
                     detail_row(ui, "Source-code lines", &format_number(project.code_lines as u64));
@@ -781,6 +795,35 @@ finally in one view.").size(27.0).strong().color(TEXT));
                         ui.horizontal_wrapped(|ui| {
                             for marker in &project.markers { tag(ui, marker, BLUE); }
                         });
+                    }
+
+                    if project.is_workspace && !project.workspace_members.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("WORKSPACE MEMBERS").size(9.0).strong().color(MUTED));
+                        for member in &project.workspace_members {
+                            let member_name = member.file_name().and_then(|name| name.to_str()).unwrap_or("Member");
+                            let relative = member.strip_prefix(&project.path).unwrap_or(member);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("↳").color(AMBER));
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(member_name).strong().color(TEXT).size(9.0));
+                                    ui.label(RichText::new(relative.display().to_string()).color(MUTED).size(8.0));
+                                });
+                            });
+                        }
+                    }
+
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("WHY PROJECTATLAS IDENTIFIED IT").size(9.0).strong().color(MUTED));
+                    if project.discovery_reasons.is_empty() {
+                        empty_hint(ui, "No additional discovery evidence was recorded.");
+                    } else {
+                        for reason in project.discovery_reasons.iter().take(10) {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("•").color(CYAN).strong());
+                                ui.label(RichText::new(reason).size(8.5).color(MUTED));
+                            });
+                        }
                     }
 
                     if !project.largest_files.is_empty() {
