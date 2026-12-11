@@ -33,7 +33,7 @@ pub struct FileCodeStat {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DependencyInfo {
     pub name: String,
     pub version_requirement: Option<String>,
@@ -42,7 +42,7 @@ pub struct DependencyInfo {
     pub manifest: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TechnologyInfo {
     pub name: String,
     pub category: String,
