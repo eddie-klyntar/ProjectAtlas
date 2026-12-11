@@ -65,7 +65,7 @@ pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
         version: APP_VERSION,
         title: "PROJECT CATALOGUE & RELEASE PACKAGING",
         subtitle: "Current development build",
-        summary: "A more capable project catalogue makes it easier to find, compare and inspect detected projects, while GitHub releases gain ready-to-download Windows and source packages.",
+        summary: "A more capable project catalogue makes it easier to find and inspect detected projects, while GitHub releases gain ready-to-download Windows and source packages.",
         changes: &[
             "Added catalogue search across project names, paths, languages, frameworks and manifest evidence.",
             "Added sorting by name, code lines, file count, source size, dominant language and recent modification.",
