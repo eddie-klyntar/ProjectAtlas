@@ -735,7 +735,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Cargo",
-                        member_paths: Vec::new(),
                         members: toml_array_values(&text, "workspace", "members"),
                         excludes: toml_array_values(&text, "workspace", "exclude"),
                         member_paths: Vec::new(),
@@ -757,7 +756,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Node.js",
-                        member_paths: Vec::new(),
                         members: packages,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -770,7 +768,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "pnpm",
-                        member_paths: Vec::new(),
                         members: packages,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -783,7 +780,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Go",
-                        member_paths: Vec::new(),
                         members,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -796,7 +792,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Gradle",
-                        member_paths: Vec::new(),
                         members,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -821,7 +816,6 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Python / uv",
-                        member_paths: Vec::new(),
                         members,
                         excludes: toml_array_values(&text, "tool.uv.workspace", "exclude"),
                         member_paths: Vec::new(),
@@ -1243,6 +1237,132 @@ fn marker_for_file(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(marker.to_owned())
+}
+
+fn classify_project(
+    project_path: &Path,
+    markers: &[String],
+    candidate: &ProjectCandidate,
+    is_collection: bool,
+    files: &[FileEntry],
+) -> String {
+    if is_collection {
+        return "Script / source collection".to_owned();
+    }
+
+    let joined = markers.join(" ").to_lowercase();
+    if candidate.is_workspace {
+        if joined.contains("cargo") { return "Cargo workspace".to_owned(); }
+        if joined.contains("node.js") || joined.contains("pnpm") { return "Node.js workspace".to_owned(); }
+        if joined.contains("go") { return "Go workspace".to_owned(); }
+        if joined.contains(".net") { return ".NET solution workspace".to_owned(); }
+        if joined.contains("gradle") { return "Gradle multi-project workspace".to_owned(); }
+        if joined.contains("python") { return "Python workspace".to_owned(); }
+        return "Software workspace".to_owned();
+    }
+
+    if joined.contains("wails") { return "Wails desktop application".to_owned(); }
+    if joined.contains("godot") { return "Godot game project".to_owned(); }
+
+    if joined.contains("cargo") {
+        let manifest = read_small_manifest(&project_path.join("Cargo.toml"), 1024 * 1024).unwrap_or_default();
+        let has_library = project_path.join("src/lib.rs").is_file() || manifest.contains("[lib]");
+        let has_application = project_path.join("src/main.rs").is_file()
+            || project_path.join("src/bin").is_dir()
+            || manifest.contains("[[bin]]");
+        return match (has_library, has_application) {
+            (true, true) => "Rust library and application".to_owned(),
+            (true, false) => "Rust library".to_owned(),
+            (false, true) => "Rust application".to_owned(),
+            (false, false) => "Rust package".to_owned(),
+        };
+    }
+
+    if joined.contains("node.js") || joined.contains("deno") || joined.contains("bun") {
+        let manifest = read_small_manifest(&project_path.join("package.json"), 1024 * 1024).unwrap_or_default();
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&manifest) {
+            if json.get("bin").is_some() {
+                return "JavaScript / TypeScript tooling".to_owned();
+            }
+            if json.get("exports").is_some() || json.get("main").is_some() {
+                return "JavaScript / TypeScript library".to_owned();
+            }
+            let scripts = json.get("scripts").and_then(serde_json::Value::as_object);
+            if scripts.is_some_and(|scripts| scripts.contains_key("dev") || scripts.contains_key("start")) {
+                return "JavaScript / TypeScript application".to_owned();
+            }
+        }
+        if project_path.join("vite.config.ts").exists()
+            || project_path.join("vite.config.js").exists()
+            || project_path.join("next.config.js").exists()
+            || project_path.join("next.config.ts").exists()
+        {
+            return "JavaScript / TypeScript application".to_owned();
+        }
+        return "JavaScript / TypeScript package".to_owned();
+    }
+
+    if joined.contains("python") || joined.contains("pipenv") {
+        let manifest = read_small_manifest(&project_path.join("pyproject.toml"), 1024 * 1024).unwrap_or_default();
+        if ["main.py", "app.py", "manage.py", "__main__.py"].iter().any(|name| project_path.join(name).is_file()) {
+            return "Python application".to_owned();
+        }
+        if manifest.contains("[project.scripts]") || manifest.contains("[project.gui-scripts]") {
+            return "Python application / CLI".to_owned();
+        }
+        if project_path.join("src").is_dir() && (manifest.contains("[build-system]") || project_path.join("setup.py").is_file()) {
+            return "Python library".to_owned();
+        }
+        return "Python project".to_owned();
+    }
+
+    if joined.contains(".net") {
+        let project_file = files.iter()
+            .find(|file| matches!(file.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
+                Some("csproj" | "fsproj" | "vbproj")))
+            .map(|file| file.path.clone());
+        let text = project_file.and_then(|path| read_small_manifest(&path, 512 * 1024)).unwrap_or_default().to_lowercase();
+        if text.contains("<outputtype>exe</outputtype>") || text.contains("<outputtype>winexe</outputtype>") {
+            return ".NET application".to_owned();
+        }
+        if text.contains("<outputtype>library</outputtype>") {
+            return ".NET library".to_owned();
+        }
+        return ".NET project".to_owned();
+    }
+
+    if joined.contains("gradle") || joined.contains("maven") {
+        let build = read_small_manifest(&project_path.join("build.gradle"), 512 * 1024)
+            .or_else(|| read_small_manifest(&project_path.join("build.gradle.kts"), 512 * 1024))
+            .unwrap_or_default()
+            .to_lowercase();
+        if build.contains("com.android.application") || build.contains("application") {
+            return "JVM / Android application".to_owned();
+        }
+        if build.contains("java-library") || build.contains("com.android.library") {
+            return "JVM / Android library".to_owned();
+        }
+        return "JVM / Android project".to_owned();
+    }
+
+    if joined.contains("flutter") || joined.contains("dart") {
+        return "Dart / Flutter project".to_owned();
+    }
+
+    if joined.contains("heuristic project layout") {
+        let evidence = candidate.discovery_reasons.join(" ").to_lowercase();
+        if evidence.contains("python entry point") { return "Python application (heuristic)".to_owned(); }
+        if evidence.contains("rust entry point") { return "Rust application (heuristic)".to_owned(); }
+        if evidence.contains("go entry point") { return "Go application (heuristic)".to_owned(); }
+        if evidence.contains("typescript entry point") || evidence.contains("javascript entry point") {
+            return "JavaScript / TypeScript application (heuristic)".to_owned();
+        }
+        if evidence.contains(".net entry point") { return ".NET application (heuristic)".to_owned(); }
+        if evidence.contains("web") { return "Web application (heuristic)".to_owned(); }
+        return "Heuristically detected project".to_owned();
+    }
+
+    project_kind(markers)
 }
 
 fn project_kind(markers: &[String]) -> String {
