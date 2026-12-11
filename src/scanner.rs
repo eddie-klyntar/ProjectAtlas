@@ -344,22 +344,40 @@ pub fn scan_roots(
         }
 
         if is_drive_root_path(root) {
-            // Do not merge tens of thousands of unrelated drive-level files into
-            // one synthetic "project". Users can add a narrower folder as a root
-            // to inventory its loose scripts as a collection.
+            // Never collapse a whole-drive scan into a synthetic root collection.
             snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
-        } else if !loose_files.is_empty() && loose_files.iter().any(|file| is_primary_source_path(&file.path)) {
-            if loose_files.len() <= MAX_LOOSE_COLLECTION_FILES {
-                grouped.entry(root.clone()).or_default().extend(loose_files);
-                candidates.entry(root.clone()).or_insert_with(|| {
-                    let mut candidate = ProjectCandidate::default();
-                    candidate.markers.insert("Loose source files".to_owned());
-                    candidate
-                });
-            } else {
-                // A broad folder without a project manifest is not a useful single project.
-                // Let the user add smaller script folders as separate roots when needed.
-                snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
+        } else {
+            // Keep loose files in predictable, bounded collections. Files directly
+            // below the scan root form one root collection; files under a first-level
+            // directory are collected separately under that directory. A docs/assets
+            // folder with no primary source code is not turned into a project.
+            let mut loose_groups = BTreeMap::<PathBuf, Vec<FileEntry>>::new();
+            for file in loose_files {
+                let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
+                let mut components = relative.components();
+                let first = components.next();
+                let has_child = components.next().is_some();
+                let group_root = match (first, has_child) {
+                    (Some(std::path::Component::Normal(name)), true) => root.join(name),
+                    _ => root.clone(),
+                };
+                loose_groups.entry(group_root).or_default().push(file);
+            }
+
+            for (collection_root, collection_files) in loose_groups {
+                let has_primary_source = collection_files.iter()
+                    .any(|file| file.analysis_eligible && is_primary_source_path(&file.path));
+                if !has_primary_source || collection_files.len() > MAX_LOOSE_COLLECTION_FILES {
+                    snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(collection_files.len());
+                    continue;
+                }
+
+                let candidate = candidates.entry(collection_root.clone()).or_default();
+                candidate.markers.insert("Loose source files".to_owned());
+                candidate.discovery_reasons.insert(
+                    "Grouped as a loose source collection at the first-level directory boundary".to_owned()
+                );
+                grouped.entry(collection_root).or_default().extend(collection_files);
             }
         }
 
