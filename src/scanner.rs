@@ -1951,7 +1951,7 @@ mod tests {
         workspace.write("go/lib/shared/extra.go", "package shared\nfunc Extra() int { return 2 }\n");
 
         // .NET solution and member projects.
-        workspace.write("dotnet/Super.sln", "Microsoft Visual Studio Solution File\nProject(\\"GUID\\") = \"App\", \"App\\App.csproj\", \"APPGUID\"\nEndProject\nProject(\\"GUID\\") = \"Shared\", \"Shared\\Shared.csproj\", \"SHAREGUID\"\nEndProject\n");
+        workspace.write("dotnet/Super.sln", "Microsoft Visual Studio Solution File\nProject(\"GUID\") = \"App\", \"App\\App.csproj\", \"APPGUID\"\nEndProject\nProject(\"GUID\") = \"Shared\", \"Shared\\Shared.csproj\", \"SHAREGUID\"\nEndProject\n");
         workspace.write("dotnet/App/App.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n");
         workspace.write("dotnet/App/Program.cs", "class Program { static void Main() {} }\n");
         workspace.write("dotnet/App/Service.cs", "class Service {}\n");
@@ -2023,7 +2023,8 @@ mod tests {
         assert_eq!(find_project("godot").kind, "Godot game project");
 
         let rust_member = find_project("rust/crates/core");
-        assert_eq!(rust_member.workspace_root.as_deref(), Some(workspace.path().join("rust").as_path()));
+        let expected_rust_workspace = workspace.path().join("rust");
+        assert_eq!(rust_member.workspace_root.as_deref(), Some(expected_rust_workspace.as_path()));
         let godot_tool = find_project("godot/tools/converter");
         assert_eq!(godot_tool.kind, "Rust library");
         assert!(godot_tool.workspace_root.is_none());
