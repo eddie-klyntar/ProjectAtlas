@@ -45,10 +45,16 @@ jobs:
       - name: Verify release packaging assets
         shell: pwsh
         run: |
-          .\scripts\prepare-release.ps1 -Tag v0.1.5
+          $ReleaseInfo = Get-Content -LiteralPath 'src\release_info.rs' -Raw
+          $VersionMatch = [regex]::Match($ReleaseInfo, 'pub const APP_VERSION: &str = "([^"]+)";')
+          if (-not $VersionMatch.Success) {
+              throw 'Could not read APP_VERSION from src\release_info.rs.'
+          }
+          $Version = $VersionMatch.Groups[1].Value
+          .\scripts\prepare-release.ps1 -Tag "v$Version"
           $RequiredAssets = @(
-              'dist\ProjectAtlas-0.1.5-windows-x64.exe',
-              'dist\ProjectAtlas-0.1.5-source.zip',
+              "dist\ProjectAtlas-$Version-windows-x64.exe",
+              "dist\ProjectAtlas-$Version-source.zip",
               'dist\SHA256SUMS.txt'
           )
           foreach ($Asset in $RequiredAssets) {

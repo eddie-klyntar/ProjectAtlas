@@ -1,10 +1,10 @@
-# ProjectAtlas 0.1.5
+# ProjectAtlas 0.1.6
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## What is in 0.1.5
+## What is in 0.1.6
 
 - Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
 - Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
@@ -14,6 +14,11 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 - In-app **About** and **What's New** pages, including project credits, direct dependencies, licence information and release history.
 - Searchable project catalogue with six sort modes and expanded project profiles.
 - Project-profile actions to open a project folder in Explorer or copy its path.
+- Workspace-aware project discovery for Cargo, npm/Yarn, pnpm, Go, Gradle, .NET solutions and Python/uv workspaces.
+- Explicit workspace/member relationships and human-readable discovery explanations in project profiles.
+- More accurate application, library and tooling classifications for common project ecosystems.
+- Heuristic detection of manifestless projects using entry points and source-layout evidence.
+- Loose source collections partitioned by first-level directory; docs-only groups are left unassigned.
 
 - Native desktop GUI built with `eframe` / `egui` (no WebView, no HTML frontend).
 - Tokei 15 language analysis (150+ language definitions).
@@ -135,10 +140,10 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.5 continues the functional foundation, not a full static-analysis suite.
+0.1.6 continues the functional foundation, not a full static-analysis suite.
 
 - Framework detection is signature-based and does not resolve every package manager's dependency graph.
-- Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
+- Project discovery combines known manifests, workspace declarations and bounded entry-point heuristics. Unsupported workspace manifest formats may still be represented as ordinary projects or loose collections.
 - Git detection is repository-presence detection, not commit/branch/status analytics.
 - Incremental project-analysis reuse is available; duplicate project comparison and historical time series are not yet implemented.
 - Directory traversal is parallel and project statistics are calculated after discovery; a very broad drive scan can still take time because every eligible directory must be enumerated. The incremental cache avoids repeating Tokei analysis for unchanged projects, but it does not eliminate directory enumeration.
@@ -334,3 +339,56 @@ The `.github/workflows/windows-release.yml` workflow then tests and builds the t
 - Added a tag-triggered Windows release workflow. It runs `cargo test --locked` and `cargo build --release --locked`, validates the version tag, and attaches a versioned Windows x64 executable, a source ZIP and SHA-256 checksums to the GitHub Release.
 - The GitHub Release still includes GitHub's generated source-code ZIP and TAR.GZ archives.
 - Cargo package version: `0.1.9`; user-facing application version: `0.1.5`.
+
+
+## 0.1.6 project discovery engine
+
+### Workspace and monorepo recognition
+
+ProjectAtlas now recognises declared workspace membership for:
+
+- **Rust:** Cargo `[workspace]` members and exclusions.
+- **JavaScript / TypeScript:** npm and Yarn-style `package.json` workspaces, including the object-form `workspaces.packages`.
+- **pnpm:** `pnpm-workspace.yaml` package patterns.
+- **Go:** `go.work` `use` paths.
+- **Gradle:** `settings.gradle` and `settings.gradle.kts` `include` declarations.
+- **.NET:** project references inside `.sln` and `.slnx` solution files.
+- **Python:** uv workspace members in `pyproject.toml`.
+
+A workspace is retained as its own catalogue entry; detected member projects appear separately. Files are still assigned to their nearest detected project root, so workspace membership does not duplicate source counts. Workspace roots expose their member paths, while member profiles identify their parent workspace.
+
+### Project classification and explainable discovery
+
+- Improves application / library / tooling classification for Rust, JavaScript / TypeScript, Python, .NET and Gradle projects using bounded manifest and directory evidence.
+- Identifies Godot projects as game projects while allowing independently manifested nested tools to remain separate projects.
+- Adds bounded heuristics for manifestless entry points such as `main.py`, `app.py`, `main.rs`, `main.go`, `main.ts`, `main.js`, and `Program.cs`, when a matching source layout provides sufficient supporting files.
+- Records human-readable discovery reasons and displays them in the project profile so users can see which manifest, entry point or workspace declaration led to a project being recognised.
+
+### Loose-source boundaries
+
+- Partitions unowned source files into collections by first-level directory, with a separate collection for source files directly under the scan root.
+- Keeps each collection below the existing safety limit.
+- Does not create a code collection for a docs-only directory.
+- Leaves broad drive-level loose files unassigned rather than synthesising a giant project.
+- Existing nearest-project file ownership remains in place for nested projects and workspace members.
+
+### Snapshot and validation
+
+- Snapshot schema increments to version 7. Existing snapshots remain readable; the first scan after upgrading rebuilds project discovery metadata once.
+- Regression fixtures cover Cargo, Node.js/pnpm, Go, .NET, Gradle and Python/uv workspaces, Rust/Node/.NET/Gradle/Python project classification, nested Godot tooling, manifestless entry points, loose-source boundaries and unique file totals.
+- Cargo package version: `0.1.10`; user-facing application version: `0.1.6`.
+
+After merging the 0.1.6 release PR, publish the version-matched release with:
+
+```powershell
+git switch main
+git pull origin main
+git tag v0.1.6
+git push origin v0.1.6
+```
+
+The existing Windows Release workflow will test and build the tagged source, then attach the versioned EXE, source ZIP and SHA-256 checksums.
+
+### Current discovery limitations
+
+Workspace members must have a recognised project marker (for example `Cargo.toml`, `package.json`, `go.mod`, `.csproj` or `build.gradle`) to appear as independent members. Workspace globbing is intentionally bounded and is not a complete implementation of each ecosystem's package-manager specification. Heuristic discovery only promotes a directory when supported entry-point and source-layout evidence meet the minimum threshold. Framework/dependency graph resolution remains outside this release.

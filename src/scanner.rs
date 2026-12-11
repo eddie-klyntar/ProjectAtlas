@@ -29,6 +29,19 @@ struct FileEntry {
 #[derive(Debug, Clone, Default)]
 struct ProjectCandidate {
     markers: BTreeSet<String>,
+    discovery_reasons: BTreeSet<String>,
+    is_workspace: bool,
+    workspace_root: Option<PathBuf>,
+    workspace_members: BTreeSet<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceDeclaration {
+    root: PathBuf,
+    ecosystem: &'static str,
+    members: Vec<String>,
+    excludes: Vec<String>,
+    member_paths: Vec<PathBuf>,
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -55,7 +68,7 @@ const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
 const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
-const SNAPSHOT_SCHEMA_VERSION: u32 = 6;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 7;
 
 pub fn scan_roots(
     roots: Vec<PathBuf>,
@@ -70,8 +83,8 @@ pub fn scan_roots(
     }
 
     // Reuse per-project Tokei results when the filtered project file set and file
-    // metadata fingerprint are unchanged. Schema 6 adds separate exclusion counters;
-    // older snapshots are re-analysed once to establish the current scan statistics.
+    // metadata fingerprint and discovery relationships are unchanged. Schema 7 adds
+    // workspace/classification metadata, so earlier snapshots are rebuilt once.
     let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
     let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
         .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
@@ -190,10 +203,11 @@ pub fn scan_roots(
                 }
 
                 let path = entry.path();
+                let static_web_entry = path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("index.html"))
+                    && looks_like_static_web_project(path, root);
                 let marker = marker_for_file(path).or_else(|| {
-                    if path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("index.html"))
-                        && looks_like_static_web_project(path, root)
-                    {
+                    if static_web_entry {
                         Some("HTML entry point".to_owned())
                     } else {
                         None
@@ -260,7 +274,15 @@ pub fn scan_roots(
                 if let Some(marker_name) = marker {
                     if let Some(parent) = file_path.parent() {
                         if let Ok(mut map) = candidates.lock() {
-                            map.entry(parent.to_path_buf()).or_default().markers.insert(marker_name);
+                            let candidate = map.entry(parent.to_path_buf()).or_default();
+                            candidate.markers.insert(marker_name.clone());
+                            let file_name = file_path.file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("project marker");
+                            candidate.discovery_reasons.insert(format!("Manifest or project marker: {file_name}"));
+                            if static_web_entry {
+                                candidate.discovery_reasons.insert("Heuristic evidence: index.html with companion web assets".to_owned());
+                            }
                         }
                     }
                 }
@@ -297,6 +319,10 @@ pub fn scan_roots(
             .saturating_add(root_prefiltered)
             .saturating_add(root_oversized);
 
+        let mut candidates = candidates;
+        discover_heuristic_candidates(root, &files, &mut candidates);
+        apply_workspace_relationships(&files, &mut candidates);
+
         let mut grouped = HashMap::<PathBuf, Vec<FileEntry>>::new();
         let mut loose_files = Vec::<FileEntry>::new();
         for file in files {
@@ -317,24 +343,41 @@ pub fn scan_roots(
             }
         }
 
-        let mut candidates = candidates;
         if is_drive_root_path(root) {
-            // Do not merge tens of thousands of unrelated drive-level files into
-            // one synthetic "project". Users can add a narrower folder as a root
-            // to inventory its loose scripts as a collection.
+            // Never collapse a whole-drive scan into a synthetic root collection.
             snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
-        } else if !loose_files.is_empty() && loose_files.iter().any(|file| is_primary_source_path(&file.path)) {
-            if loose_files.len() <= MAX_LOOSE_COLLECTION_FILES {
-                grouped.entry(root.clone()).or_default().extend(loose_files);
-                candidates.entry(root.clone()).or_insert_with(|| {
-                    let mut candidate = ProjectCandidate::default();
-                    candidate.markers.insert("Loose source files".to_owned());
-                    candidate
-                });
-            } else {
-                // A broad folder without a project manifest is not a useful single project.
-                // Let the user add smaller script folders as separate roots when needed.
-                snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
+        } else {
+            // Keep loose files in predictable, bounded collections. Files directly
+            // below the scan root form one root collection; files under a first-level
+            // directory are collected separately under that directory. A docs/assets
+            // folder with no primary source code is not turned into a project.
+            let mut loose_groups = BTreeMap::<PathBuf, Vec<FileEntry>>::new();
+            for file in loose_files {
+                let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
+                let mut components = relative.components();
+                let first = components.next();
+                let has_child = components.next().is_some();
+                let group_root = match (first, has_child) {
+                    (Some(std::path::Component::Normal(name)), true) => root.join(name),
+                    _ => root.clone(),
+                };
+                loose_groups.entry(group_root).or_default().push(file);
+            }
+
+            for (collection_root, collection_files) in loose_groups {
+                let has_primary_source = collection_files.iter()
+                    .any(|file| file.analysis_eligible && is_primary_source_path(&file.path));
+                if !has_primary_source || collection_files.len() > MAX_LOOSE_COLLECTION_FILES {
+                    snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(collection_files.len());
+                    continue;
+                }
+
+                let candidate = candidates.entry(collection_root.clone()).or_default();
+                candidate.markers.insert("Loose source files".to_owned());
+                candidate.discovery_reasons.insert(
+                    "Grouped as a loose source collection at the first-level directory boundary".to_owned()
+                );
+                grouped.entry(collection_root).or_default().extend(collection_files);
             }
         }
 
@@ -369,7 +412,16 @@ pub fn scan_roots(
                 }
 
                 let marker_vec: Vec<String> = candidate.markers.iter().cloned().collect();
-                let fingerprint = fingerprint_files(&assigned_files, &marker_vec);
+                let discovery_reasons: Vec<String> = candidate.discovery_reasons.iter().cloned().collect();
+                let workspace_members: Vec<PathBuf> = candidate.workspace_members.iter().cloned().collect();
+                let fingerprint = fingerprint_project(
+                    &assigned_files,
+                    &marker_vec,
+                    &discovery_reasons,
+                    candidate.is_workspace,
+                    candidate.workspace_root.as_ref(),
+                    &workspace_members,
+                );
                 let git_root = find_git_root(&project_path);
                 let is_git = git_root.is_some();
 
@@ -397,11 +449,11 @@ pub fn scan_roots(
                 }
 
                 let name = if is_collection {
-                    format!("Loose files · {root_label_for_analysis}")
+                    format!("Loose files · {}", project_path.file_name().and_then(|name| name.to_str()).unwrap_or(&root_label_for_analysis))
                 } else {
                     project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
                 };
-                let kind = project_kind(&marker_vec);
+                let kind = classify_project(&project_path, &marker_vec, &candidate, is_collection, &assigned_files);
                 let frameworks = detect_frameworks(&project_path, &marker_vec);
                 let (stats, largest_files) = analyse_project_files(&assigned_files);
                 let latest_modified = assigned_files.iter().filter_map(|file| file.modified_unix).max();
@@ -426,6 +478,10 @@ pub fn scan_roots(
                     path: project_path,
                     kind,
                     markers: marker_vec,
+                    discovery_reasons,
+                    is_workspace: candidate.is_workspace,
+                    workspace_root: candidate.workspace_root,
+                    workspace_members,
                     frameworks,
                     is_git,
                     git_root,
@@ -503,6 +559,490 @@ pub fn scan_roots(
     Ok(snapshot)
 }
 
+
+fn read_small_manifest(path: &Path, max_bytes: u64) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn nearest_candidate_ancestor(path: &Path, root: &Path, candidates: &BTreeMap<PathBuf, ProjectCandidate>) -> Option<PathBuf> {
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        if candidates.contains_key(directory) {
+            return Some(directory.to_path_buf());
+        }
+        if directory == root { break; }
+        ancestor = directory.parent();
+    }
+    None
+}
+
+fn heuristic_entrypoint(path: &Path) -> Option<(&'static str, PathBuf)> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let reason = match name.as_str() {
+        "main.py" => "Python entry point: main.py",
+        "app.py" => "Python entry point: app.py",
+        "manage.py" => "Django-style entry point: manage.py",
+        "main.rs" => "Rust entry point: main.rs",
+        "main.go" => "Go entry point: main.go",
+        "main.ts" => "TypeScript entry point: main.ts",
+        "main.js" => "JavaScript entry point: main.js",
+        "index.ts" => "TypeScript entry point: index.ts",
+        "index.js" => "JavaScript entry point: index.js",
+        "program.cs" => ".NET entry point: Program.cs",
+        _ if name.starts_with("vite.config.") || name.starts_with("next.config.")
+            || name.starts_with("webpack.config.") || name == "angular.json" =>
+            "Build configuration with adjacent source layout",
+        _ => return None,
+    };
+    let parent = path.parent()?;
+    let project_root = if parent.file_name().is_some_and(|part| part.to_string_lossy().eq_ignore_ascii_case("src")) {
+        parent.parent().unwrap_or(parent).to_path_buf()
+    } else {
+        parent.to_path_buf()
+    };
+    Some((reason, project_root))
+}
+
+fn discover_heuristic_candidates(
+    scan_root: &Path,
+    files: &[FileEntry],
+    candidates: &mut BTreeMap<PathBuf, ProjectCandidate>,
+) {
+    let mut evidence = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+    let mut source_counts = HashMap::<PathBuf, usize>::new();
+
+    for file in files {
+        if !file.analysis_eligible || !is_primary_source_path(&file.path) {
+            continue;
+        }
+        if nearest_candidate_ancestor(&file.path, scan_root, candidates).is_some() {
+            continue;
+        }
+        let mut ancestor = file.path.parent();
+        while let Some(directory) = ancestor {
+            *source_counts.entry(directory.to_path_buf()).or_default() += 1;
+            if directory == scan_root { break; }
+            ancestor = directory.parent();
+        }
+        if let Some((reason, project_root)) = heuristic_entrypoint(&file.path) {
+            if project_root.starts_with(scan_root) {
+                evidence.entry(project_root).or_default().insert(reason.to_owned());
+            }
+        }
+    }
+
+    let mut inferred = Vec::<(PathBuf, BTreeSet<String>, usize)>::new();
+    for (project_root, reasons) in evidence {
+        if candidates.contains_key(&project_root) {
+            continue;
+        }
+        if project_root == scan_root
+            && candidates.keys().any(|path| path != scan_root && path.starts_with(scan_root))
+        {
+            continue;
+        }
+
+        let source_count = source_counts.get(&project_root).copied().unwrap_or(0);
+        if source_count < 2 {
+            continue;
+        }
+        inferred.push((project_root, reasons, source_count));
+    }
+
+    for (project_root, reasons, source_count) in inferred {
+        let candidate = candidates.entry(project_root).or_default();
+        candidate.markers.insert("Heuristic project layout".to_owned());
+        candidate.discovery_reasons.extend(reasons);
+        candidate.discovery_reasons.insert(format!(
+            "Heuristic evidence: {source_count} recognised source files share an entry-point project layout"
+        ));
+    }
+}
+
+fn apply_workspace_relationships(
+    files: &[FileEntry],
+    candidates: &mut BTreeMap<PathBuf, ProjectCandidate>,
+) {
+    let declarations = collect_workspace_declarations(files, candidates);
+    let mut relationships = Vec::<(PathBuf, PathBuf, &'static str)>::new();
+
+    for declaration in declarations {
+        if !candidates.contains_key(&declaration.root) {
+            continue;
+        }
+        if let Some(workspace_candidate) = candidates.get_mut(&declaration.root) {
+            workspace_candidate.is_workspace = true;
+            workspace_candidate.markers.insert(format!("{} workspace", declaration.ecosystem));
+            workspace_candidate.discovery_reasons.insert(format!(
+                "Workspace declaration: {} manifest",
+                declaration.ecosystem
+            ));
+        }
+
+        let mut member_paths = BTreeSet::<PathBuf>::new();
+        for candidate_path in candidates.keys() {
+            if candidate_path == &declaration.root || !candidate_path.starts_with(&declaration.root) {
+                continue;
+            }
+            let Ok(relative) = candidate_path.strip_prefix(&declaration.root) else { continue; };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let excluded = declaration.excludes.iter()
+                .any(|pattern| workspace_path_matches(pattern, &relative));
+            if !excluded && declaration.members.iter()
+                .any(|pattern| workspace_path_matches(pattern, &relative))
+            {
+                member_paths.insert(candidate_path.clone());
+            }
+        }
+        for explicit_path in &declaration.member_paths {
+            if explicit_path != &declaration.root && candidates.contains_key(explicit_path) {
+                member_paths.insert(explicit_path.clone());
+            }
+        }
+
+        if let Some(workspace_candidate) = candidates.get_mut(&declaration.root) {
+            workspace_candidate.workspace_members.extend(member_paths.iter().cloned());
+        }
+        for member in member_paths {
+            relationships.push((member, declaration.root.clone(), declaration.ecosystem));
+        }
+    }
+
+    relationships.sort_by_key(|(member, workspace, _)| (member.components().count(), workspace.components().count()));
+    for (member, workspace, ecosystem) in relationships {
+        if let Some(candidate) = candidates.get_mut(&member) {
+            let replace = candidate.workspace_root.as_ref()
+                .map(|current| workspace.components().count() > current.components().count())
+                .unwrap_or(true);
+            if replace {
+                candidate.workspace_root = Some(workspace.clone());
+            }
+            candidate.discovery_reasons.insert(format!(
+                "Declared member of {} workspace: {}",
+                ecosystem,
+                workspace.display()
+            ));
+        }
+    }
+}
+
+fn collect_workspace_declarations(
+    files: &[FileEntry],
+    candidates: &BTreeMap<PathBuf, ProjectCandidate>,
+) -> Vec<WorkspaceDeclaration> {
+    let mut declarations = Vec::<WorkspaceDeclaration>::new();
+
+    let mut files_by_candidate = HashMap::<PathBuf, Vec<&FileEntry>>::new();
+    for file in files {
+        if let Some(parent) = file.path.parent() {
+            if candidates.contains_key(parent) {
+                files_by_candidate.entry(parent.to_path_buf()).or_default().push(file);
+            }
+        }
+    }
+
+    for (root, root_files) in files_by_candidate {
+        for file in root_files {
+            let name = file.path.file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            match name.as_str() {
+                "cargo.toml" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    if !has_toml_section(&text, "workspace") { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Cargo",
+                        members: toml_array_values(&text, "workspace", "members"),
+                        excludes: toml_array_values(&text, "workspace", "exclude"),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "package.json" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { continue; };
+                    let Some(workspaces) = json.get("workspaces") else { continue; };
+                    let packages = if let Some(array) = workspaces.as_array() {
+                        array.iter().filter_map(|value| value.as_str().map(str::to_owned)).collect::<Vec<_>>()
+                    } else {
+                        workspaces.get("packages")
+                            .and_then(serde_json::Value::as_array)
+                            .map(|array| array.iter().filter_map(|value| value.as_str().map(str::to_owned)).collect())
+                            .unwrap_or_default()
+                    };
+                    if packages.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Node.js",
+                        members: packages,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "pnpm-workspace.yaml" => {
+                    let Some(text) = read_small_manifest(&file.path, 256 * 1024) else { continue; };
+                    let packages = yaml_string_list(&text, "packages");
+                    if packages.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "pnpm",
+                        members: packages,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "go.work" => {
+                    let Some(text) = read_small_manifest(&file.path, 256 * 1024) else { continue; };
+                    let members = parse_go_work_uses(&text);
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Go",
+                        members,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                "settings.gradle" | "settings.gradle.kts" => {
+                    let Some(text) = read_small_manifest(&file.path, 512 * 1024) else { continue; };
+                    let members = parse_gradle_includes(&text);
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Gradle",
+                        members,
+                        excludes: Vec::new(),
+                        member_paths: Vec::new(),
+                    });
+                }
+                _ if file.path.extension().is_some_and(|ext| {
+                    let extension = ext.to_string_lossy();
+                    extension.eq_ignore_ascii_case("sln") || extension.eq_ignore_ascii_case("slnx")
+                }) => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let member_paths = parse_solution_project_paths(&text, &root);
+                    if member_paths.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: ".NET solution",
+                        members: Vec::new(),
+                        excludes: Vec::new(),
+                        member_paths,
+                    });
+                }
+                "pyproject.toml" => {
+                    let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
+                    let members = toml_array_values(&text, "tool.uv.workspace", "members");
+                    if members.is_empty() { continue; }
+                    declarations.push(WorkspaceDeclaration {
+                        root: root.clone(),
+                        ecosystem: "Python / uv",
+                        members,
+                        excludes: toml_array_values(&text, "tool.uv.workspace", "exclude"),
+                        member_paths: Vec::new(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    declarations
+}
+
+fn has_toml_section(text: &str, section: &str) -> bool {
+    let expected = format!("[{section}]");
+    text.lines().any(|line| line.trim().eq_ignore_ascii_case(&expected))
+}
+
+fn toml_array_values(text: &str, section: &str, key: &str) -> Vec<String> {
+    let mut in_section = false;
+    let mut collecting = false;
+    let mut buffer = String::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if collecting { break; }
+            in_section = trimmed[1..trimmed.len() - 1].trim() == section;
+            continue;
+        }
+        if !in_section { continue; }
+        if !collecting {
+            let Some((found_key, value)) = trimmed.split_once('=') else { continue; };
+            if found_key.trim() != key { continue; }
+            buffer.push_str(value);
+            collecting = true;
+        } else {
+            buffer.push_str(trimmed);
+        }
+        if buffer.contains(']') { break; }
+    }
+    quoted_strings(&buffer)
+}
+
+fn yaml_string_list(text: &str, key: &str) -> Vec<String> {
+    let mut found = false;
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !found {
+            if trimmed == format!("{key}:") { found = true; }
+            continue;
+        }
+        if !(line.starts_with(' ') || line.starts_with('\t')) && !trimmed.starts_with('-') {
+            break;
+        }
+        if let Some(value) = trimmed.strip_prefix('-') {
+            let value = value.trim().trim_matches('"').trim_matches('\'');
+            if !value.is_empty() { values.push(value.to_owned()); }
+        }
+    }
+    values
+}
+
+fn parse_go_work_uses(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("use") && trimmed.ends_with('(') {
+            in_block = true;
+            continue;
+        }
+        if in_block && trimmed == ")" {
+            in_block = false;
+            continue;
+        }
+        if in_block {
+            let value = trimmed.trim_matches('"').trim_matches(char::from(96));
+            if !value.is_empty() && !value.starts_with("//") { values.push(value.to_owned()); }
+        } else if let Some(value) = trimmed.strip_prefix("use ") {
+            let value = value.trim().trim_matches('"').trim_matches(char::from(96));
+            if !value.is_empty() { values.push(value.to_owned()); }
+        }
+    }
+    values
+}
+
+fn parse_gradle_includes(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !(trimmed.starts_with("include(") || trimmed.starts_with("include ")
+            || trimmed.starts_with("includeBuild(") || trimmed.starts_with("includeBuild ")) {
+            continue;
+        }
+        for value in quoted_strings(trimmed) {
+            let path = value.trim_start_matches(':').replace(':', "/");
+            if !path.is_empty() { values.push(path); }
+        }
+    }
+    values
+}
+
+fn parse_solution_project_paths(text: &str, root: &Path) -> Vec<PathBuf> {
+    let mut result = BTreeSet::new();
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if ![".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower.contains(ext)) {
+            continue;
+        }
+        for value in quoted_strings(line) {
+            let lower_value = value.to_ascii_lowercase();
+            if [".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower_value.ends_with(ext)) {
+                let normalized = value.replace('\\', "/");
+                let full = root.join(normalized);
+                let project_dir = full.parent().unwrap_or(root).canonicalize()
+                    .unwrap_or_else(|_| full.parent().unwrap_or(root).to_path_buf());
+                result.insert(project_dir);
+                break;
+            }
+        }
+    }
+    result.into_iter().collect()
+}
+
+fn quoted_strings(text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut delimiter = None;
+    let mut current = String::new();
+    let mut characters = text.chars().peekable();
+
+    while let Some(character) = characters.next() {
+        if let Some(active) = delimiter {
+            if character == active {
+                if !current.is_empty() { values.push(std::mem::take(&mut current)); }
+                delimiter = None;
+            } else if character == '\\'
+                && characters.peek().is_some_and(|next| *next == active || *next == '\\')
+            {
+                current.push(characters.next().unwrap_or(character));
+            } else {
+                current.push(character);
+            }
+        } else if character == '"' || character == '\'' {
+            delimiter = Some(character);
+        }
+    }
+    values
+}
+
+fn workspace_path_matches(pattern: &str, relative_path: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./").replace('\\', "/");
+    let relative_path = relative_path.trim_start_matches("./").replace('\\', "/");
+    if pattern.is_empty() || relative_path.is_empty() { return false; }
+    let pattern_parts: Vec<&str> = pattern.split('/').filter(|part| !part.is_empty()).collect();
+    let path_parts: Vec<&str> = relative_path.split('/').filter(|part| !part.is_empty()).collect();
+    glob_path_parts_match(&pattern_parts, &path_parts)
+}
+
+fn glob_path_parts_match(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.is_empty() { return path.is_empty(); }
+    if pattern[0] == "**" {
+        return glob_path_parts_match(&pattern[1..], path)
+            || (!path.is_empty() && glob_path_parts_match(pattern, &path[1..]));
+    }
+    !path.is_empty()
+        && wildcard_segment_matches(pattern[0], path[0])
+        && glob_path_parts_match(&pattern[1..], &path[1..])
+}
+
+fn wildcard_segment_matches(pattern: &str, value: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let value: Vec<char> = value.chars().collect();
+    let (mut pattern_index, mut value_index) = (0usize, 0usize);
+    let mut star_index: Option<usize> = None;
+    let mut star_value_index = 0usize;
+
+    while value_index < value.len() {
+        if pattern_index < pattern.len() && pattern[pattern_index].eq_ignore_ascii_case(&value[value_index]) {
+            pattern_index += 1;
+            value_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+            star_index = Some(pattern_index);
+            pattern_index += 1;
+            star_value_index = value_index;
+        } else if let Some(star) = star_index {
+            pattern_index = star + 1;
+            star_value_index += 1;
+            value_index = star_value_index;
+        } else {
+            return false;
+        }
+    }
+    while pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
 fn looks_like_static_web_project(index_file: &Path, scan_root: &Path) -> bool {
     let Some(project_dir) = index_file.parent() else { return false; };
     if project_dir == scan_root { return false; }
@@ -535,6 +1075,36 @@ fn is_primary_source_path(path: &Path) -> bool {
         .and_then(|extension| LanguageType::from_file_extension(&extension))
         .map(|language| is_primary_language(&format!("{language:?}")))
         .unwrap_or(false)
+}
+
+fn fingerprint_project(
+    files: &[FileEntry],
+    markers: &[String],
+    discovery_reasons: &[String],
+    is_workspace: bool,
+    workspace_root: Option<&PathBuf>,
+    workspace_members: &[PathBuf],
+) -> u64 {
+    let mut hash = fingerprint_files(files, markers);
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+    feed(&[u8::from(is_workspace)]);
+    if let Some(root) = workspace_root {
+        feed(root.to_string_lossy().as_bytes());
+    }
+    for member in workspace_members {
+        feed(member.to_string_lossy().as_bytes());
+    }
+    for reason in discovery_reasons {
+        feed(reason.as_bytes());
+    }
+    hash
 }
 
 fn fingerprint_files(files: &[FileEntry], markers: &[String]) -> u64 {
@@ -695,6 +1265,150 @@ fn marker_for_file(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(marker.to_owned())
+}
+
+fn classify_project(
+    project_path: &Path,
+    markers: &[String],
+    candidate: &ProjectCandidate,
+    is_collection: bool,
+    files: &[FileEntry],
+) -> String {
+    if is_collection {
+        return "Script / source collection".to_owned();
+    }
+
+    let joined = markers.join(" ").to_lowercase();
+    if candidate.is_workspace {
+        if joined.contains("cargo") { return "Cargo workspace".to_owned(); }
+        if joined.contains("node.js") || joined.contains("pnpm") { return "Node.js workspace".to_owned(); }
+        if joined.contains("go") { return "Go workspace".to_owned(); }
+        if joined.contains(".net") { return ".NET solution workspace".to_owned(); }
+        if joined.contains("gradle") { return "Gradle multi-project workspace".to_owned(); }
+        if joined.contains("python") { return "Python workspace".to_owned(); }
+        return "Software workspace".to_owned();
+    }
+
+    if joined.contains("wails") { return "Wails desktop application".to_owned(); }
+    if joined.contains("godot") { return "Godot game project".to_owned(); }
+
+    if joined.contains("cargo") {
+        let manifest = read_small_manifest(&project_path.join("Cargo.toml"), 1024 * 1024).unwrap_or_default();
+        if manifest.to_lowercase().contains("proc-macro = true") {
+            return "Rust tooling / procedural macro".to_owned();
+        }
+        let has_library = project_path.join("src/lib.rs").is_file() || manifest.contains("[lib]");
+        let has_application = project_path.join("src/main.rs").is_file()
+            || project_path.join("src/bin").is_dir()
+            || manifest.contains("[[bin]]");
+        return match (has_library, has_application) {
+            (true, true) => "Rust library and application".to_owned(),
+            (true, false) => "Rust library".to_owned(),
+            (false, true) => "Rust application".to_owned(),
+            (false, false) => "Rust package".to_owned(),
+        };
+    }
+
+    if joined.contains("node.js") || joined.contains("deno") || joined.contains("bun") {
+        let manifest = read_small_manifest(&project_path.join("package.json"), 1024 * 1024).unwrap_or_default();
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&manifest) {
+            if json.get("bin").is_some() {
+                return "JavaScript / TypeScript tooling".to_owned();
+            }
+            let scripts = json.get("scripts").and_then(serde_json::Value::as_object);
+            if scripts.is_some_and(|scripts| scripts.contains_key("dev") || scripts.contains_key("start")) {
+                return "JavaScript / TypeScript application".to_owned();
+            }
+            if json.get("exports").is_some() || json.get("main").is_some() {
+                return "JavaScript / TypeScript library".to_owned();
+            }
+        }
+        if project_path.join("vite.config.ts").exists()
+            || project_path.join("vite.config.js").exists()
+            || project_path.join("next.config.js").exists()
+            || project_path.join("next.config.ts").exists()
+        {
+            return "JavaScript / TypeScript application".to_owned();
+        }
+        return "JavaScript / TypeScript package".to_owned();
+    }
+
+    if joined.contains("go module") {
+        let has_main_package = files.iter()
+            .filter(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("go")))
+            .take(32)
+            .filter_map(|file| read_small_manifest(&file.path, 256 * 1024))
+            .any(|text| text.lines().any(|line| line.trim() == "package main"));
+        return if has_main_package { "Go application".to_owned() } else { "Go library / module".to_owned() };
+    }
+
+    if joined.contains("python") || joined.contains("pipenv") {
+        let manifest = read_small_manifest(&project_path.join("pyproject.toml"), 1024 * 1024).unwrap_or_default();
+        if ["main.py", "app.py", "manage.py", "__main__.py"].iter().any(|name| project_path.join(name).is_file()) {
+            return "Python application".to_owned();
+        }
+        if manifest.contains("[project.scripts]") || manifest.contains("[project.gui-scripts]") {
+            return "Python tooling / CLI".to_owned();
+        }
+        if project_path.join("src").is_dir() && (manifest.contains("[build-system]") || project_path.join("setup.py").is_file()) {
+            return "Python library".to_owned();
+        }
+        return "Python project".to_owned();
+    }
+
+    if joined.contains(".net") {
+        let project_file = files.iter()
+            .find(|file| matches!(file.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
+                Some("csproj" | "fsproj" | "vbproj")))
+            .map(|file| file.path.clone());
+        let text = project_file.and_then(|path| read_small_manifest(&path, 512 * 1024)).unwrap_or_default().to_lowercase();
+        if text.contains("<packastool>true</packastool>") {
+            return ".NET tooling".to_owned();
+        }
+        if text.contains("<outputtype>exe</outputtype>") || text.contains("<outputtype>winexe</outputtype>") {
+            return ".NET application".to_owned();
+        }
+        if text.contains("<outputtype>library</outputtype>") {
+            return ".NET library".to_owned();
+        }
+        return ".NET project".to_owned();
+    }
+
+    if joined.contains("gradle") || joined.contains("maven") {
+        let build = read_small_manifest(&project_path.join("build.gradle"), 512 * 1024)
+            .or_else(|| read_small_manifest(&project_path.join("build.gradle.kts"), 512 * 1024))
+            .unwrap_or_default()
+            .to_lowercase();
+        if build.contains("java-gradle-plugin") || build.contains("gradleplugin") {
+            return "Gradle plugin / tooling project".to_owned();
+        }
+        if build.contains("com.android.application") || build.contains("application") {
+            return "JVM / Android application".to_owned();
+        }
+        if build.contains("java-library") || build.contains("com.android.library") {
+            return "JVM / Android library".to_owned();
+        }
+        return "JVM / Android project".to_owned();
+    }
+
+    if joined.contains("flutter") || joined.contains("dart") {
+        return "Dart / Flutter project".to_owned();
+    }
+
+    if joined.contains("heuristic project layout") {
+        let evidence = candidate.discovery_reasons.iter().cloned().collect::<Vec<_>>().join(" ").to_lowercase();
+        if evidence.contains("python entry point") { return "Python application (heuristic)".to_owned(); }
+        if evidence.contains("rust entry point") { return "Rust application (heuristic)".to_owned(); }
+        if evidence.contains("go entry point") { return "Go application (heuristic)".to_owned(); }
+        if evidence.contains("typescript entry point") || evidence.contains("javascript entry point") {
+            return "JavaScript / TypeScript application (heuristic)".to_owned();
+        }
+        if evidence.contains(".net entry point") { return ".NET application (heuristic)".to_owned(); }
+        if evidence.contains("web") { return "Web application (heuristic)".to_owned(); }
+        return "Heuristically detected project".to_owned();
+    }
+
+    project_kind(markers)
 }
 
 fn project_kind(markers: &[String]) -> String {
@@ -1156,6 +1870,11 @@ mod tests {
 
         // An unchanged second scan must produce the same user-visible totals while
         // reusing the cached project analysis.
+        let mut schema_six_snapshot = first.clone();
+        schema_six_snapshot.schema_version = 6;
+        let migrated = scan_test_workspace(workspace.path(), Some(schema_six_snapshot));
+        assert_eq!(migrated.cache_hits, 0, "schema-six projects must be re-evaluated under discovery schema seven");
+
         let second = scan_test_workspace(workspace.path(), Some(first.clone()));
         assert_eq!(second.cache_hits, 1);
         assert_eq!(second.projects.len(), first.projects.len());
@@ -1197,23 +1916,211 @@ mod tests {
     }
 
     #[test]
-    fn loose_source_files_form_one_root_collection_without_a_manifest() {
+    fn loose_source_files_are_partitioned_by_first_level_directory() {
         let workspace = TestWorkspace::new();
         workspace.write("scripts/build.py", "print('build')\n");
         workspace.write("scripts/cleanup.rs", "fn main() {}\n");
+        workspace.write("tools/one.py", "print('one')\n");
+        workspace.write("tools/two.py", "print('two')\n");
         workspace.write("docs/README.md", "# Notes\n");
 
         let snapshot = scan_test_workspace(workspace.path(), None);
         assert_snapshot_totals_match_projects(&snapshot);
-        let collection = snapshot.projects.iter()
-            .find(|project| project.path == workspace.path())
-            .expect("loose source collection should use the scan root");
+        let scripts = workspace.path().join("scripts");
+        let tools = workspace.path().join("tools");
+        let script_collection = snapshot.projects.iter()
+            .find(|project| project.path == scripts)
+            .expect("scripts should form their own loose collection");
+        let tool_collection = snapshot.projects.iter()
+            .find(|project| project.path == tools)
+            .expect("tools should form their own loose collection");
 
-        assert_eq!(snapshot.projects.len(), 1);
-        assert!(collection.is_collection);
-        assert!(collection.markers.iter().any(|marker| marker == "Loose source files"));
-        assert_eq!(collection.files, 3);
-        assert_eq!(snapshot.total_files, 3);
+        assert_eq!(snapshot.projects.len(), 2);
+        assert!(script_collection.is_collection);
+        assert!(tool_collection.is_collection);
+        assert_eq!(script_collection.files, 2);
+        assert_eq!(tool_collection.files, 2);
+        assert_eq!(snapshot.total_files, 4);
+        assert_eq!(snapshot.unassigned_files, 1, "docs-only folders must not be absorbed into code collections");
+    }
+
+    #[test]
+    fn discovers_declared_workspaces_and_keeps_member_files_separate() {
+        let workspace = TestWorkspace::new();
+
+        // Cargo workspace with a library crate and an executable crate.
+        workspace.write("rust/Cargo.toml", "[workspace]\nmembers = [\"crates/*\", \"apps/*\"]\nresolver = \"2\"\n");
+        workspace.write("rust/crates/core/Cargo.toml", "[package]\nname = \"core-fixture\"\nversion = \"0.1.0\"\n");
+        workspace.write("rust/crates/core/src/lib.rs", "pub fn shared() {}\n");
+        workspace.write("rust/apps/cli/Cargo.toml", "[package]\nname = \"cli-fixture\"\nversion = \"0.1.0\"\n");
+        workspace.write("rust/apps/cli/src/main.rs", "fn main() {}\n");
+
+        // npm / Yarn-style workspaces and pnpm workspace metadata.
+        workspace.write("node/package.json", "{\"private\":true,\"workspaces\":[\"apps/*\",\"packages/*\"]}\n");
+        workspace.write("node/pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n");
+        workspace.write("node/apps/web/package.json", "{\"name\":\"web\",\"scripts\":{\"dev\":\"vite\"}}\n");
+        workspace.write("node/apps/web/src/main.ts", "export const app = true;\n");
+        workspace.write("node/apps/web/src/app.ts", "export const render = () => 1;\n");
+        workspace.write("node/packages/shared/package.json", "{\"name\":\"shared\",\"exports\":\"./src/index.ts\"}\n");
+        workspace.write("node/packages/shared/src/index.ts", "export const shared = 1;\n");
+        workspace.write("node/packages/shared/src/helpers.ts", "export const helper = 2;\n");
+
+        // Go multi-module workspace.
+        workspace.write("go/go.work", "go 1.23\nuse (\n ./cmd/api\n ./lib/shared\n)\n");
+        workspace.write("go/cmd/api/go.mod", "module example.test/api\n\ngo 1.23\n");
+        workspace.write("go/cmd/api/main.go", "package main\nfunc main() {}\n");
+        workspace.write("go/cmd/api/routes.go", "package main\nfunc routes() {}\n");
+        workspace.write("go/lib/shared/go.mod", "module example.test/shared\n\ngo 1.23\n");
+        workspace.write("go/lib/shared/shared.go", "package shared\nfunc Value() int { return 1 }\n");
+        workspace.write("go/lib/shared/extra.go", "package shared\nfunc Extra() int { return 2 }\n");
+
+        // .NET solution and member projects.
+        workspace.write("dotnet/Super.sln", "Microsoft Visual Studio Solution File\nProject(\"GUID\") = \"App\", \"App\\App.csproj\", \"APPGUID\"\nEndProject\nProject(\"GUID\") = \"Shared\", \"Shared\\Shared.csproj\", \"SHAREGUID\"\nEndProject\n");
+        workspace.write("dotnet/App/App.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n");
+        workspace.write("dotnet/App/Program.cs", "class Program { static void Main() {} }\n");
+        workspace.write("dotnet/App/Service.cs", "class Service {}\n");
+        workspace.write("dotnet/Shared/Shared.csproj", "<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>\n");
+        workspace.write("dotnet/Shared/Types.cs", "class SharedType {}\n");
+        workspace.write("dotnet/Shared/Helpers.cs", "class Helpers {}\n");
+
+        // Gradle multi-project build.
+        workspace.write("jvm/settings.gradle.kts", "rootProject.name = \"fixture\"\ninclude(\":app\", \":core\")\n");
+        workspace.write("jvm/app/build.gradle.kts", "plugins { id(\"application\") }\n");
+        workspace.write("jvm/app/src/App.java", "class App {}\n");
+        workspace.write("jvm/app/src/Runner.java", "class Runner {}\n");
+        workspace.write("jvm/core/build.gradle.kts", "plugins { id(\"java-library\") }\n");
+        workspace.write("jvm/core/src/Core.java", "class Core {}\n");
+        workspace.write("jvm/core/src/More.java", "class More {}\n");
+
+        // Python / uv workspace.
+        workspace.write("python/pyproject.toml", "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n");
+        workspace.write("python/packages/util/pyproject.toml", "[project]\nname = \"util-fixture\"\nversion = \"0.1.0\"\n\n[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n");
+        workspace.write("python/packages/util/src/util/__init__.py", "def value(): return 1\n");
+        workspace.write("python/packages/util/src/util/helpers.py", "def helper(): return 2\n");
+
+        // A Godot game remains a game project while a nested, independently
+        // manifested developer tool remains its own project.
+        workspace.write("godot/project.godot", "config_version=5\n");
+        workspace.write("godot/scripts/game.gd", "extends Node\n");
+        workspace.write("godot/scripts/player.gd", "extends CharacterBody2D\n");
+        workspace.write("godot/tools/converter/Cargo.toml", "[package]\nname = \"converter\"\nversion = \"0.1.0\"\n");
+        workspace.write("godot/tools/converter/src/lib.rs", "pub fn convert() {}\n");
+        workspace.write("godot/tools/converter/src/helpers.rs", "pub fn helper() {}\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
+
+        let find_project = |relative: &str| {
+            let path = workspace.path().join(relative);
+            snapshot.projects.iter().find(|project| project.path == path)
+                .unwrap_or_else(|| panic!("project was not discovered: {}", path.display()))
+        };
+
+        for (root, expected_members) in [
+            ("rust", 2usize),
+            ("node", 2),
+            ("go", 2),
+            ("dotnet", 2),
+            ("jvm", 2),
+            ("python", 1),
+        ] {
+            let project = find_project(root);
+            assert!(project.is_workspace, "{} should be recognised as a workspace", root);
+            assert_eq!(project.workspace_members.len(), expected_members, "{} member count", root);
+            assert!(!project.discovery_reasons.is_empty(), "{} should explain its discovery", root);
+        }
+
+        assert_eq!(find_project("rust").kind, "Cargo workspace");
+        assert_eq!(find_project("rust/crates/core").kind, "Rust library");
+        assert_eq!(find_project("rust/apps/cli").kind, "Rust application");
+        assert_eq!(find_project("node").kind, "Node.js workspace");
+        assert_eq!(find_project("node/apps/web").kind, "JavaScript / TypeScript application");
+        assert_eq!(find_project("node/packages/shared").kind, "JavaScript / TypeScript library");
+        assert_eq!(find_project("go/cmd/api").kind, "Go application");
+        assert_eq!(find_project("go/lib/shared").kind, "Go library / module");
+        assert_eq!(find_project("dotnet").kind, ".NET solution workspace");
+        assert_eq!(find_project("dotnet/App").kind, ".NET application");
+        assert_eq!(find_project("dotnet/Shared").kind, ".NET library");
+        assert_eq!(find_project("jvm").kind, "Gradle multi-project workspace");
+        assert_eq!(find_project("jvm/app").kind, "JVM / Android application");
+        assert_eq!(find_project("jvm/core").kind, "JVM / Android library");
+        assert_eq!(find_project("python").kind, "Python workspace");
+        assert_eq!(find_project("python/packages/util").kind, "Python library");
+        assert_eq!(find_project("godot").kind, "Godot game project");
+
+        let rust_member = find_project("rust/crates/core");
+        let expected_rust_workspace = workspace.path().join("rust");
+        assert_eq!(rust_member.workspace_root.as_deref(), Some(expected_rust_workspace.as_path()));
+        let godot_tool = find_project("godot/tools/converter");
+        assert_eq!(godot_tool.kind, "Rust library");
+        assert!(godot_tool.workspace_root.is_none());
+
+        // Every Tokei-eligible fixture file contributes to exactly one project.
+        let expected_indexed = [
+            "rust/Cargo.toml", "rust/crates/core/Cargo.toml", "rust/crates/core/src/lib.rs",
+            "rust/apps/cli/Cargo.toml", "rust/apps/cli/src/main.rs",
+            "node/package.json", "node/pnpm-workspace.yaml", "node/apps/web/package.json",
+            "node/apps/web/src/main.ts", "node/apps/web/src/app.ts", "node/packages/shared/package.json",
+            "node/packages/shared/src/index.ts", "node/packages/shared/src/helpers.ts",
+            "go/go.work", "go/cmd/api/go.mod", "go/cmd/api/main.go", "go/cmd/api/routes.go",
+            "go/lib/shared/go.mod", "go/lib/shared/shared.go", "go/lib/shared/extra.go",
+            "dotnet/Super.sln", "dotnet/App/App.csproj", "dotnet/App/Program.cs", "dotnet/App/Service.cs",
+            "dotnet/Shared/Shared.csproj", "dotnet/Shared/Types.cs", "dotnet/Shared/Helpers.cs",
+            "jvm/settings.gradle.kts", "jvm/app/build.gradle.kts", "jvm/app/src/App.java",
+            "jvm/app/src/Runner.java", "jvm/core/build.gradle.kts", "jvm/core/src/Core.java",
+            "jvm/core/src/More.java", "python/pyproject.toml", "python/packages/util/pyproject.toml",
+            "python/packages/util/src/util/__init__.py", "python/packages/util/src/util/helpers.py",
+            "godot/project.godot", "godot/scripts/game.gd", "godot/scripts/player.gd",
+            "godot/tools/converter/Cargo.toml", "godot/tools/converter/src/lib.rs",
+            "godot/tools/converter/src/helpers.rs",
+        ].iter().filter(|path| is_tokei_extension_or_name(Path::new(path))).count();
+
+        assert_eq!(snapshot.total_files, expected_indexed);
+        assert_eq!(snapshot.projects.len(), 19);
+
+        // A second unchanged workspace scan should reuse the complete project
+        // graph, including member lists and discovery explanations.
+        let second = scan_test_workspace(workspace.path(), Some(snapshot.clone()));
+        assert_eq!(second.cache_hits, snapshot.projects.len());
+        assert_eq!(second.total_files, snapshot.total_files);
+        assert_eq!(second.total_bytes, snapshot.total_bytes);
+        assert_eq!(second.total_code_lines, snapshot.total_code_lines);
+        for previous in &snapshot.projects {
+            let current = second.projects.iter()
+                .find(|project| project.path == previous.path)
+                .expect("cached workspace project should remain present");
+            assert_eq!(current.is_workspace, previous.is_workspace);
+            assert_eq!(current.workspace_root, previous.workspace_root);
+            assert_eq!(current.workspace_members, previous.workspace_members);
+            assert_eq!(current.discovery_reasons, previous.discovery_reasons);
+        }
+    }
+
+    #[test]
+    fn manifestless_entry_points_create_explainable_projects() {
+        let workspace = TestWorkspace::new();
+        workspace.write("python-tool/main.py", "print('hello')\n");
+        workspace.write("python-tool/helpers.py", "def helper(): return 1\n");
+        workspace.write("rust-tool/src/main.rs", "fn main() {}\n");
+        workspace.write("rust-tool/src/helpers.rs", "pub fn helper() {}\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
+
+        let python = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("python-tool"))
+            .expect("manifestless Python project should be discovered");
+        let rust = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("rust-tool"))
+            .expect("manifestless Rust project should be discovered");
+
+        assert_eq!(python.kind, "Python application (heuristic)");
+        assert_eq!(rust.kind, "Rust application (heuristic)");
+        assert!(!python.discovery_reasons.is_empty());
+        assert!(!rust.discovery_reasons.is_empty());
+        assert!(python.discovery_reasons.iter().any(|reason| reason.contains("main.py")));
+        assert!(rust.discovery_reasons.iter().any(|reason| reason.contains("main.rs")));
+        assert_eq!(snapshot.projects.len(), 2);
     }
 
     #[test]
@@ -1242,6 +2149,15 @@ mod tests {
         assert_eq!(snapshot.traversal_duration_ms, 0);
         assert_eq!(snapshot.project_grouping_duration_ms, 0);
         assert_eq!(snapshot.analysis_duration_ms, 0);
+        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 7);
+
+        let legacy_project: ProjectInfo = serde_json::from_str(
+            r#"{"name":"Legacy","path":"D:/Legacy","kind":"Rust project","markers":[],"frameworks":[],"is_git":false,"git_root":null,"is_collection":false,"files":1,"total_bytes":24,"code_lines":2,"dominant_language":"Rust","languages":[],"last_modified_unix":null}"#
+        ).expect("legacy project records without discovery metadata should remain readable");
+        assert!(legacy_project.discovery_reasons.is_empty());
+        assert!(!legacy_project.is_workspace);
+        assert!(legacy_project.workspace_root.is_none());
+        assert!(legacy_project.workspace_members.is_empty());
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
