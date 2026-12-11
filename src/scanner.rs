@@ -896,7 +896,7 @@ fn yaml_string_list(text: &str, key: &str) -> Vec<String> {
             if trimmed == format!("{key}:") { found = true; }
             continue;
         }
-        if !line.starts_with(char::is_whitespace) && !trimmed.starts_with('-') {
+        if !(line.starts_with(' ') || line.starts_with('\t')) && !trimmed.starts_with('-') {
             break;
         }
         if let Some(value) = trimmed.strip_prefix('-') {
