@@ -118,3 +118,25 @@ pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
         ],
     },
 ];
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_release_is_the_first_whats_new_entry() {
+        assert_eq!(RELEASE_HISTORY.first().map(|release| release.version), Some(APP_VERSION));
+    }
+
+    #[test]
+    fn direct_dependencies_have_versions_and_upstream_links() {
+        assert_eq!(DIRECT_DEPENDENCIES.len(), 7);
+        for dependency in DIRECT_DEPENDENCIES {
+            assert!(!dependency.name.trim().is_empty());
+            assert!(!dependency.version.trim().is_empty());
+            assert!(!dependency.purpose.trim().is_empty());
+            assert!(dependency.url.starts_with("https://crates.io/crates/"));
+        }
+    }
+}
