@@ -964,17 +964,17 @@ fn quoted_strings(text: &str) -> Vec<String> {
     let mut values = Vec::new();
     let mut delimiter = None;
     let mut current = String::new();
-    let mut escaped = false;
-    for character in text.chars() {
+    let mut characters = text.chars().peekable();
+
+    while let Some(character) = characters.next() {
         if let Some(active) = delimiter {
-            if escaped {
-                current.push(character);
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == active {
+            if character == active {
                 if !current.is_empty() { values.push(std::mem::take(&mut current)); }
                 delimiter = None;
+            } else if character == '\\'
+                && characters.peek().is_some_and(|next| **next == active || **next == '\\')
+            {
+                current.push(characters.next().unwrap_or(character));
             } else {
                 current.push(character);
             }
