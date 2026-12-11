@@ -860,7 +860,7 @@ finally in one view.").size(27.0).strong().color(TEXT));
                 ui.label(RichText::new("Aryan").size(13.0).strong().color(CYAN));
                 ui.label(RichText::new("Project creator · concept, product direction, requirements, prioritisation, hands-on testing and final decisions.").size(9.5).color(MUTED));
                 ui.add_space(12.0);
-                ui.label(RichText::new("ChatGPT · OpenAI").size(13.0).strong().color(PURPLE));
+                ui.hyperlink_to("ChatGPT · OpenAI", "https://openai.com/chatgpt/");
                 ui.label(RichText::new("AI-assisted development collaborator · brainstorming, architecture discussions, code drafting, debugging support and test planning.").size(9.5).color(MUTED));
                 ui.add_space(12.0);
                 ui.label(RichText::new("Open-source maintainers").size(13.0).strong().color(GREEN));
