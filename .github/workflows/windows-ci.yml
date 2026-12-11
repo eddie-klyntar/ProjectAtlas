@@ -1,0 +1,62 @@
+name: Windows CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Test and build on Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable MSVC Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+
+      - name: Verify Windows compiler target
+        shell: pwsh
+        run: |
+          $CompilerInfo = & rustc -vV
+          $CompilerInfo | Out-Host
+          if (($CompilerInfo -join "`n") -notmatch 'host: x86_64-pc-windows-msvc') {
+              throw 'The CI runner is not using the x86_64 MSVC Rust host.'
+          }
+
+      - name: Run regression tests
+        shell: pwsh
+        run: cargo test --locked
+
+      - name: Build release executable
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Verify release packaging assets
+        shell: pwsh
+        run: |
+          .\scripts\prepare-release.ps1 -Tag v0.1.5
+          $RequiredAssets = @(
+              'dist\ProjectAtlas-0.1.5-windows-x64.exe',
+              'dist\ProjectAtlas-0.1.5-source.zip',
+              'dist\SHA256SUMS.txt'
+          )
+          foreach ($Asset in $RequiredAssets) {
+              if (-not (Test-Path -LiteralPath $Asset)) {
+                  throw "Release packaging did not create $Asset."
+              }
+          }
+          $ChecksumLines = @(Get-Content -LiteralPath 'dist\SHA256SUMS.txt')
+          if ($ChecksumLines.Count -ne 2) {
+              throw 'SHA256SUMS.txt must contain one checksum for the executable and one for the source archive.'
+          }

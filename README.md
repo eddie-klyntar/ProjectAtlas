@@ -1,10 +1,10 @@
-# ProjectAtlas 0.1.4
+# ProjectAtlas 0.1.5
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## What is in 0.1.4
+## What is in 0.1.5
 
 - Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
 - Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
@@ -12,6 +12,8 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 - Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
 - Scan-phase diagnostics for directory traversal, project grouping and project analysis/cache reuse.
 - In-app **About** and **What's New** pages, including project credits, direct dependencies, licence information and release history.
+- Searchable project catalogue with six sort modes and expanded project profiles.
+- Project-profile actions to open a project folder in Explorer or copy its path.
 
 - Native desktop GUI built with `eframe` / `egui` (no WebView, no HTML frontend).
 - Tokei 15 language analysis (150+ language definitions).
@@ -133,7 +135,7 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.4 continues the functional foundation, not a full static-analysis suite.
+0.1.5 continues the functional foundation, not a full static-analysis suite.
 
 - Framework detection is signature-based and does not resolve every package manager's dependency graph.
 - Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
@@ -298,3 +300,37 @@ ProjectAtlas is distributed under the MIT licence. Third-party crates and bundle
 - Added the **What's New** page with in-app release history. Future releases should add their user-visible changes to the `RELEASE_HISTORY` list in `src/release_info.rs`.
 - Added scan-phase timings to the Overview scan-footprint panel. Existing snapshots remain readable; phase timings appear after a scan with the new build.
 - Cargo package version: `0.1.8`; user-facing application version: `0.1.4`.
+
+
+## GitHub Release downloads
+
+Version-tagged GitHub Releases are built automatically for Windows x64. Each release workflow runs the regression tests, builds the release executable, checks that the tag matches the application version, and attaches these files to the GitHub Release:
+
+- `ProjectAtlas-<version>-windows-x64.exe` — ready-to-run Windows executable.
+- `ProjectAtlas-<version>-source.zip` — versioned source archive created from the tagged Git commit.
+- `SHA256SUMS.txt` — SHA-256 checksums for the executable and source archive.
+
+GitHub also provides its standard automatically generated source-code ZIP and TAR.GZ archives for the release tag.
+
+### Publishing a release
+
+After the release PR is merged to `main`, create and push a tag matching `APP_VERSION` in `src/release_info.rs`. For example, after 0.1.5 is merged:
+
+```powershell
+git switch main
+git pull origin main
+git tag v0.1.5
+git push origin v0.1.5
+```
+
+The `.github/workflows/windows-release.yml` workflow then tests and builds the tagged source on a Windows MSVC runner and publishes the executable, source ZIP and checksums to the GitHub **Releases** section. The local GNULLVM scripts remain the supported build path for the maintainer's own workstation.
+
+## 0.1.5 project catalogue and release packaging
+
+- Added project catalogue search by project name, path, project kind, dominant language, detected language, framework and manifest/discovery marker.
+- Added sort options for name, code-line count, indexed file count, source footprint, dominant language and most recent modification.
+- Expanded project profiles with last-modified information, repository-root details, language code-volume composition, framework/tool evidence, manifest markers and a largest-source-file shortlist.
+- Added **Open Folder** and **Copy Path** actions to project profiles.
+- Added a tag-triggered Windows release workflow. It runs `cargo test --locked` and `cargo build --release --locked`, validates the version tag, and attaches a versioned Windows x64 executable, a source ZIP and SHA-256 checksums to the GitHub Release.
+- The GitHub Release still includes GitHub's generated source-code ZIP and TAR.GZ archives.
+- Cargo package version: `0.1.9`; user-facing application version: `0.1.5`.
