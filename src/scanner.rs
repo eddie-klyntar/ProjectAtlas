@@ -1883,23 +1883,191 @@ mod tests {
     }
 
     #[test]
-    fn loose_source_files_form_one_root_collection_without_a_manifest() {
+    fn loose_source_files_are_partitioned_by_first_level_directory() {
         let workspace = TestWorkspace::new();
         workspace.write("scripts/build.py", "print('build')\n");
         workspace.write("scripts/cleanup.rs", "fn main() {}\n");
+        workspace.write("tools/one.py", "print('one')\n");
+        workspace.write("tools/two.py", "print('two')\n");
         workspace.write("docs/README.md", "# Notes\n");
 
         let snapshot = scan_test_workspace(workspace.path(), None);
         assert_snapshot_totals_match_projects(&snapshot);
-        let collection = snapshot.projects.iter()
-            .find(|project| project.path == workspace.path())
-            .expect("loose source collection should use the scan root");
+        let scripts = workspace.path().join("scripts");
+        let tools = workspace.path().join("tools");
+        let script_collection = snapshot.projects.iter()
+            .find(|project| project.path == scripts)
+            .expect("scripts should form their own loose collection");
+        let tool_collection = snapshot.projects.iter()
+            .find(|project| project.path == tools)
+            .expect("tools should form their own loose collection");
 
-        assert_eq!(snapshot.projects.len(), 1);
-        assert!(collection.is_collection);
-        assert!(collection.markers.iter().any(|marker| marker == "Loose source files"));
-        assert_eq!(collection.files, 3);
-        assert_eq!(snapshot.total_files, 3);
+        assert_eq!(snapshot.projects.len(), 2);
+        assert!(script_collection.is_collection);
+        assert!(tool_collection.is_collection);
+        assert_eq!(script_collection.files, 2);
+        assert_eq!(tool_collection.files, 2);
+        assert_eq!(snapshot.total_files, 4);
+        assert_eq!(snapshot.unassigned_files, 1, "docs-only folders must not be absorbed into code collections");
+    }
+
+    #[test]
+    fn discovers_declared_workspaces_and_keeps_member_files_separate() {
+        let workspace = TestWorkspace::new();
+
+        // Cargo workspace with a library crate and an executable crate.
+        workspace.write("rust/Cargo.toml", "[workspace]\nmembers = [\"crates/*\", \"apps/*\"]\nresolver = \"2\"\n");
+        workspace.write("rust/crates/core/Cargo.toml", "[package]\nname = \"core-fixture\"\nversion = \"0.1.0\"\n");
+        workspace.write("rust/crates/core/src/lib.rs", "pub fn shared() {}\n");
+        workspace.write("rust/apps/cli/Cargo.toml", "[package]\nname = \"cli-fixture\"\nversion = \"0.1.0\"\n");
+        workspace.write("rust/apps/cli/src/main.rs", "fn main() {}\n");
+
+        // npm / Yarn-style workspaces and pnpm workspace metadata.
+        workspace.write("node/package.json", "{\"private\":true,\"workspaces\":[\"apps/*\",\"packages/*\"]}\n");
+        workspace.write("node/pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n");
+        workspace.write("node/apps/web/package.json", "{\"name\":\"web\",\"scripts\":{\"dev\":\"vite\"}}\n");
+        workspace.write("node/apps/web/src/main.ts", "export const app = true;\n");
+        workspace.write("node/apps/web/src/app.ts", "export const render = () => 1;\n");
+        workspace.write("node/packages/shared/package.json", "{\"name\":\"shared\",\"exports\":\"./src/index.ts\"}\n");
+        workspace.write("node/packages/shared/src/index.ts", "export const shared = 1;\n");
+        workspace.write("node/packages/shared/src/helpers.ts", "export const helper = 2;\n");
+
+        // Go multi-module workspace.
+        workspace.write("go/go.work", "go 1.23\nuse (\n ./cmd/api\n ./lib/shared\n)\n");
+        workspace.write("go/cmd/api/go.mod", "module example.test/api\n\ngo 1.23\n");
+        workspace.write("go/cmd/api/main.go", "package main\nfunc main() {}\n");
+        workspace.write("go/cmd/api/routes.go", "package main\nfunc routes() {}\n");
+        workspace.write("go/lib/shared/go.mod", "module example.test/shared\n\ngo 1.23\n");
+        workspace.write("go/lib/shared/shared.go", "package shared\nfunc Value() int { return 1 }\n");
+        workspace.write("go/lib/shared/extra.go", "package shared\nfunc Extra() int { return 2 }\n");
+
+        // .NET solution and member projects.
+        workspace.write("dotnet/Super.sln", "Microsoft Visual Studio Solution File\nProject(\\"GUID\\") = \"App\", \"App\\App.csproj\", \"APPGUID\"\nEndProject\nProject(\\"GUID\\") = \"Shared\", \"Shared\\Shared.csproj\", \"SHAREGUID\"\nEndProject\n");
+        workspace.write("dotnet/App/App.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n");
+        workspace.write("dotnet/App/Program.cs", "class Program { static void Main() {} }\n");
+        workspace.write("dotnet/App/Service.cs", "class Service {}\n");
+        workspace.write("dotnet/Shared/Shared.csproj", "<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>\n");
+        workspace.write("dotnet/Shared/Types.cs", "class SharedType {}\n");
+        workspace.write("dotnet/Shared/Helpers.cs", "class Helpers {}\n");
+
+        // Gradle multi-project build.
+        workspace.write("jvm/settings.gradle.kts", "rootProject.name = \"fixture\"\ninclude(\":app\", \":core\")\n");
+        workspace.write("jvm/app/build.gradle.kts", "plugins { id(\"application\") }\n");
+        workspace.write("jvm/app/src/App.java", "class App {}\n");
+        workspace.write("jvm/app/src/Runner.java", "class Runner {}\n");
+        workspace.write("jvm/core/build.gradle.kts", "plugins { id(\"java-library\") }\n");
+        workspace.write("jvm/core/src/Core.java", "class Core {}\n");
+        workspace.write("jvm/core/src/More.java", "class More {}\n");
+
+        // Python / uv workspace.
+        workspace.write("python/pyproject.toml", "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n");
+        workspace.write("python/packages/util/pyproject.toml", "[project]\nname = \"util-fixture\"\nversion = \"0.1.0\"\n\n[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n");
+        workspace.write("python/packages/util/src/util/__init__.py", "def value(): return 1\n");
+        workspace.write("python/packages/util/src/util/helpers.py", "def helper(): return 2\n");
+
+        // A Godot game remains a game project while a nested, independently
+        // manifested developer tool remains its own project.
+        workspace.write("godot/project.godot", "config_version=5\n");
+        workspace.write("godot/scripts/game.gd", "extends Node\n");
+        workspace.write("godot/scripts/player.gd", "extends CharacterBody2D\n");
+        workspace.write("godot/tools/converter/Cargo.toml", "[package]\nname = \"converter\"\nversion = \"0.1.0\"\n");
+        workspace.write("godot/tools/converter/src/lib.rs", "pub fn convert() {}\n");
+        workspace.write("godot/tools/converter/src/helpers.rs", "pub fn helper() {}\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
+
+        let find_project = |relative: &str| {
+            let path = workspace.path().join(relative);
+            snapshot.projects.iter().find(|project| project.path == path)
+                .unwrap_or_else(|| panic!("project was not discovered: {}", path.display()))
+        };
+
+        for (root, expected_members) in [
+            ("rust", 2usize),
+            ("node", 2),
+            ("go", 2),
+            ("dotnet", 2),
+            ("jvm", 2),
+            ("python", 1),
+        ] {
+            let project = find_project(root);
+            assert!(project.is_workspace, "{} should be recognised as a workspace", root);
+            assert_eq!(project.workspace_members.len(), expected_members, "{} member count", root);
+            assert!(!project.discovery_reasons.is_empty(), "{} should explain its discovery", root);
+        }
+
+        assert_eq!(find_project("rust").kind, "Cargo workspace");
+        assert_eq!(find_project("rust/crates/core").kind, "Rust library");
+        assert_eq!(find_project("rust/apps/cli").kind, "Rust application");
+        assert_eq!(find_project("node").kind, "Node.js workspace");
+        assert_eq!(find_project("node/apps/web").kind, "JavaScript / TypeScript application");
+        assert_eq!(find_project("node/packages/shared").kind, "JavaScript / TypeScript library");
+        assert_eq!(find_project("dotnet").kind, ".NET solution workspace");
+        assert_eq!(find_project("dotnet/App").kind, ".NET application");
+        assert_eq!(find_project("dotnet/Shared").kind, ".NET library");
+        assert_eq!(find_project("jvm").kind, "Gradle multi-project workspace");
+        assert_eq!(find_project("jvm/app").kind, "JVM / Android application");
+        assert_eq!(find_project("jvm/core").kind, "JVM / Android library");
+        assert_eq!(find_project("python").kind, "Python workspace");
+        assert_eq!(find_project("python/packages/util").kind, "Python library");
+        assert_eq!(find_project("godot").kind, "Godot game project");
+
+        let rust_member = find_project("rust/crates/core");
+        assert_eq!(rust_member.workspace_root.as_deref(), Some(workspace.path().join("rust").as_path()));
+        let godot_tool = find_project("godot/tools/converter");
+        assert_eq!(godot_tool.kind, "Rust library");
+        assert!(godot_tool.workspace_root.is_none());
+
+        // Every Tokei-eligible fixture file contributes to exactly one project.
+        let expected_indexed = [
+            "rust/Cargo.toml", "rust/crates/core/Cargo.toml", "rust/crates/core/src/lib.rs",
+            "rust/apps/cli/Cargo.toml", "rust/apps/cli/src/main.rs",
+            "node/package.json", "node/pnpm-workspace.yaml", "node/apps/web/package.json",
+            "node/apps/web/src/main.ts", "node/apps/web/src/app.ts", "node/packages/shared/package.json",
+            "node/packages/shared/src/index.ts", "node/packages/shared/src/helpers.ts",
+            "go/go.work", "go/cmd/api/go.mod", "go/cmd/api/main.go", "go/cmd/api/routes.go",
+            "go/lib/shared/go.mod", "go/lib/shared/shared.go", "go/lib/shared/extra.go",
+            "dotnet/Super.sln", "dotnet/App/App.csproj", "dotnet/App/Program.cs", "dotnet/App/Service.cs",
+            "dotnet/Shared/Shared.csproj", "dotnet/Shared/Types.cs", "dotnet/Shared/Helpers.cs",
+            "jvm/settings.gradle.kts", "jvm/app/build.gradle.kts", "jvm/app/src/App.java",
+            "jvm/app/src/Runner.java", "jvm/core/build.gradle.kts", "jvm/core/src/Core.java",
+            "jvm/core/src/More.java", "python/pyproject.toml", "python/packages/util/pyproject.toml",
+            "python/packages/util/src/util/__init__.py", "python/packages/util/src/util/helpers.py",
+            "godot/project.godot", "godot/scripts/game.gd", "godot/scripts/player.gd",
+            "godot/tools/converter/Cargo.toml", "godot/tools/converter/src/lib.rs",
+            "godot/tools/converter/src/helpers.rs",
+        ].iter().filter(|path| is_tokei_extension_or_name(Path::new(path))).count();
+
+        assert_eq!(snapshot.total_files, expected_indexed);
+        assert_eq!(snapshot.projects.len(), 19);
+    }
+
+    #[test]
+    fn manifestless_entry_points_create_explainable_projects() {
+        let workspace = TestWorkspace::new();
+        workspace.write("python-tool/main.py", "print('hello')\n");
+        workspace.write("python-tool/helpers.py", "def helper(): return 1\n");
+        workspace.write("rust-tool/src/main.rs", "fn main() {}\n");
+        workspace.write("rust-tool/src/helpers.rs", "pub fn helper() {}\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
+
+        let python = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("python-tool"))
+            .expect("manifestless Python project should be discovered");
+        let rust = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("rust-tool"))
+            .expect("manifestless Rust project should be discovered");
+
+        assert_eq!(python.kind, "Python application (heuristic)");
+        assert_eq!(rust.kind, "Rust application (heuristic)");
+        assert!(!python.discovery_reasons.is_empty());
+        assert!(!rust.discovery_reasons.is_empty());
+        assert!(python.discovery_reasons.iter().any(|reason| reason.contains("main.py")));
+        assert!(rust.discovery_reasons.iter().any(|reason| reason.contains("main.rs")));
+        assert_eq!(snapshot.projects.len(), 2);
     }
 
     #[test]
