@@ -80,10 +80,10 @@ pub struct ScanSnapshot {
     /// Files rejected by the extension/category filter before metadata collection.
     #[serde(default)]
     pub prefiltered_files: usize,
-    /// Recognised source files skipped because they exceed the per-file analysis limit.
+    /// Recognised analysis inputs skipped because they exceed the per-file analysis limit.
     #[serde(default)]
     pub oversized_files: usize,
-    /// Combined legacy exclusion count retained for backward-compatible snapshots.
+    /// Combined exclusion total retained for backward-compatible snapshots and exports.
     #[serde(default)]
     pub excluded_files: usize,
     /// Source-like files outside recognised project roots (not included in project totals).
