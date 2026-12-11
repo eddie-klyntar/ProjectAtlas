@@ -81,7 +81,7 @@ pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
         ],
     },
     ReleaseEntry {
-        version: APP_VERSION,
+        version: "0.1.7",
         title: "LANGUAGE & FRAMEWORK INTELLIGENCE",
         subtitle: "Current development build",
         summary: "ProjectAtlas now extracts direct dependency declarations and identifies frameworks, runtimes and tools from exact package coordinates or dedicated configuration evidence.",
