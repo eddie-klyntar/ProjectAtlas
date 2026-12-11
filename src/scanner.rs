@@ -1122,6 +1122,11 @@ mod tests {
 
         let first = scan_test_workspace(workspace.path(), None);
         assert_snapshot_totals_match_projects(&first);
+        assert_eq!(first.diagnostics_version, 1);
+        let measured_phases = first.traversal_duration_ms
+            .saturating_add(first.project_discovery_duration_ms)
+            .saturating_add(first.analysis_duration_ms);
+        assert!(measured_phases <= first.scan_duration_ms);
         let project = first.projects.iter()
             .find(|project| project.path == app)
             .expect("manifest-backed project should be discovered");
@@ -1233,6 +1238,10 @@ mod tests {
         assert_eq!(snapshot.excluded_files, 17);
         assert_eq!(snapshot.prefiltered_files, 0);
         assert_eq!(snapshot.oversized_files, 0);
+        assert_eq!(snapshot.diagnostics_version, 0);
+        assert_eq!(snapshot.traversal_duration_ms, 0);
+        assert_eq!(snapshot.project_discovery_duration_ms, 0);
+        assert_eq!(snapshot.analysis_duration_ms, 0);
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
