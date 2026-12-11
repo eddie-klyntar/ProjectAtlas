@@ -161,7 +161,7 @@ The dashboard must become more informative and visually compelling, not merely m
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the planned direction and initial 50-preset catalogue. It does not claim that the 0.2.0 themes, styles, onboarding or redesigned interface have already been implemented.
+**Roadmap status:** This section records the 0.2.0 direction and initial 50-preset catalogue. The 25-theme system is introduced in `0.2.0-beta.1`; the 25 styles, typography, iconography, welcome experience and structural redesign remain subsequent milestones.
 
 ---
 
