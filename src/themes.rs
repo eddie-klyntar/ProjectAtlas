@@ -127,7 +127,42 @@ pub fn theme_palette(id:ThemeId)->ThemePalette{let d=DEFINITIONS.iter().find(|x|
  fn lum(c:Color32)->f64{let ch=|v:u8|{let v=v as f64/255.0;if v<=0.04045{v/12.92}else{((v+0.055)/1.055).powf(2.4)}};0.2126*ch(c.r())+0.7152*ch(c.g())+0.0722*ch(c.b())}
  fn contrast(a:Color32,b:Color32)->f64{let(a,b)=(lum(a),lum(b));(a.max(b)+0.05)/(a.min(b)+0.05)}
  #[test]fn catalogue_is_complete_and_unique(){assert_eq!(ThemeId::ALL.len(),25);let names:std::collections::HashSet<&str>=ThemeId::ALL.iter().map(|i|theme_palette(*i).name).collect();assert_eq!(names.len(),25);for id in ThemeId::ALL{assert!(!theme_palette(id).description.is_empty());}}
- #[test]fn text_and_muted_contrast_floors_hold(){for id in ThemeId::ALL{let p=theme_palette(id);assert!(contrast(p.text,p.background)>=4.5,"{} text/bg",p.name);assert!(contrast(p.text,p.panel)>=4.5,"{} text/panel",p.name);assert!(contrast(p.muted,p.background)>=3.0,"{} muted/bg",p.name);assert!(contrast(p.muted,p.panel)>=3.0,"{} muted/panel",p.name);}}
+ #[test]
+ fn text_and_muted_contrast_floors_hold_across_all_surfaces() {
+  for id in ThemeId::ALL {
+   let p = theme_palette(id);
+   for (surface, background) in [
+    ("background", p.background),
+    ("sidebar", p.sidebar),
+    ("panel", p.panel),
+    ("raised panel", p.panel_hi),
+    ("hover", p.hover),
+    ("selection", p.selection),
+   ] {
+    assert!(
+     contrast(p.text, background) >= 4.5,
+     "{} text contrast on {}",
+     p.name,
+     surface
+    );
+   }
+   for (surface, background) in [
+    ("background", p.background),
+    ("sidebar", p.sidebar),
+    ("panel", p.panel),
+    ("raised panel", p.panel_hi),
+    ("hover", p.hover),
+    ("selection", p.selection),
+   ] {
+    assert!(
+     contrast(p.muted, background) >= 3.0,
+     "{} muted-text contrast on {}",
+     p.name,
+     surface
+    );
+   }
+  }
+ }
  #[test]fn accent_button_foregrounds_keep_primary_and_danger_actions_legible(){
   for id in ThemeId::ALL {
    let palette=theme_palette(id);
