@@ -400,7 +400,7 @@ impl ProjectAtlasApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.scanning {
-                    let cancel_button = egui::Button::new(RichText::new("×  CANCEL SCAN").strong().size(10.5).color(Color32::WHITE))
+                    let cancel_button = egui::Button::new(RichText::new("×  CANCEL SCAN").strong().size(10.5).color(theme.accent_text(theme.red)))
                         .fill(theme.red)
                         .stroke(Stroke::new(1.0, theme.red))
                         .corner_radius(CornerRadius::same(8))
@@ -409,7 +409,7 @@ impl ProjectAtlasApp {
                         self.request_cancel_scan();
                     }
                 } else {
-                    let scan_button = egui::Button::new(RichText::new("↻  SCAN NOW").strong().size(11.0).color(Color32::WHITE))
+                    let scan_button = egui::Button::new(RichText::new("↻  SCAN NOW").strong().size(11.0).color(theme.accent_text(theme.blue)))
                         .fill(theme.blue)
                         .stroke(Stroke::new(1.0, theme.blue))
                         .corner_radius(CornerRadius::same(8))

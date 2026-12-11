@@ -64,7 +64,33 @@ pub struct ThemePalette{
  pub text:Color32,pub muted:Color32,pub blue:Color32,pub cyan:Color32,pub green:Color32,pub amber:Color32,pub purple:Color32,pub red:Color32,
  pub extreme_bg:Color32,pub hover:Color32,pub selection:Color32,chart_colors:[Color32;8],
 }
-impl ThemePalette{pub fn chart_color(self,i:usize)->Color32{self.chart_colors[i%8]}}
+impl ThemePalette {
+    pub fn chart_color(self, index: usize) -> Color32 {
+        self.chart_colors[index % self.chart_colors.len()]
+    }
+
+    /// Picks black or white label text according to the accent's actual luminance.
+    pub fn accent_text(self, accent: Color32) -> Color32 {
+        let channel = |value: u8| {
+            let value = value as f64 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let luminance = 0.2126 * channel(accent.r())
+            + 0.7152 * channel(accent.g())
+            + 0.0722 * channel(accent.b());
+        let white_contrast = 1.05 / (luminance + 0.05);
+        let black_contrast = (luminance + 0.05) / 0.05;
+        if white_contrast >= black_contrast {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        }
+    }
+}
 #[derive(Clone,Copy)]struct ThemeDefinition{id:ThemeId,name:&'static str,description:&'static str,is_dark:bool,colors:[u32;18]}
 const DEFINITIONS:[ThemeDefinition;25]=[
  ThemeDefinition{id:ThemeId::CarbonNight,name:"Carbon Night",description:"Graphite surfaces, off-white text and electric teal.",is_dark:true,colors:[0x0B101A,0x0F1724,0x162030,0x1F2D41,0x303F55,0xE6EDF7,0xA9B8CC,0x57A4FF,0x3ACCD0,0x51C599,0xEBB15B,0xAA84FF,0xEB6F7B,0x080C13,0x29394E,0x274B70,0x72BAE8,0xD28BC0]},
@@ -102,5 +128,12 @@ pub fn theme_palette(id:ThemeId)->ThemePalette{let d=DEFINITIONS.iter().find(|x|
  fn contrast(a:Color32,b:Color32)->f64{let(a,b)=(lum(a),lum(b));(a.max(b)+0.05)/(a.min(b)+0.05)}
  #[test]fn catalogue_is_complete_and_unique(){assert_eq!(ThemeId::ALL.len(),25);let names:std::collections::HashSet<&str>=ThemeId::ALL.iter().map(|i|theme_palette(*i).name).collect();assert_eq!(names.len(),25);for id in ThemeId::ALL{assert!(!theme_palette(id).description.is_empty());}}
  #[test]fn text_and_muted_contrast_floors_hold(){for id in ThemeId::ALL{let p=theme_palette(id);assert!(contrast(p.text,p.background)>=4.5,"{} text/bg",p.name);assert!(contrast(p.text,p.panel)>=4.5,"{} text/panel",p.name);assert!(contrast(p.muted,p.background)>=3.0,"{} muted/bg",p.name);assert!(contrast(p.muted,p.panel)>=3.0,"{} muted/panel",p.name);}}
+ #[test]fn accent_button_foregrounds_keep_primary_and_danger_actions_legible(){
+  for id in ThemeId::ALL {
+   let palette=theme_palette(id);
+   assert!(contrast(palette.accent_text(palette.blue),palette.blue)>=4.5,"{} primary-button text",palette.name);
+   assert!(contrast(palette.accent_text(palette.red),palette.red)>=4.5,"{} danger-button text",palette.name);
+  }
+ }
  #[test]fn ids_round_trip_in_json(){for id in ThemeId::ALL{let j=serde_json::to_string(&id).unwrap();assert_eq!(serde_json::from_str::<ThemeId>(&j).unwrap(),id);}}
 }
