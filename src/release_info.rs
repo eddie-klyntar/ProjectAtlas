@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.7";
+pub const APP_VERSION: &str = "0.1.8";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -67,6 +67,19 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
+    ReleaseEntry {
+        version: APP_VERSION,
+        title: "CANCELLABLE SCAN ENGINE",
+        subtitle: "Bounded analysis and deterministic project ordering",
+        summary: "Refines scan responsiveness and repeatability by analysing source files in bounded batches, checking cancellation between batches, and reporting progress within large projects.",
+        changes: &[
+            "Split Tokei project analysis into bounded batches constrained by both file count and total input size.",
+            "Check cancellation between batches and while extracting dependency and technology evidence so large projects respond more promptly to Stop.",
+            "Report source-file analysis progress for projects that exceed one batch.",
+            "Make same-name project ordering deterministic by using the project path as a stable tie-breaker.",
+            "Added regression coverage for cancellation boundaries, batched statistics and stable catalogue ordering.",
+        ],
+    },
     ReleaseEntry {
         version: APP_VERSION,
         title: "LANGUAGE & FRAMEWORK INTELLIGENCE",
