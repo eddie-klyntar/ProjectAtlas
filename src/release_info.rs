@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.5";
+pub const APP_VERSION: &str = "0.1.6";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -63,15 +63,29 @@ pub struct ReleaseEntry {
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
     ReleaseEntry {
         version: APP_VERSION,
-        title: "PROJECT CATALOGUE & RELEASE PACKAGING",
+        title: "PROJECT DISCOVERY ENGINE",
         subtitle: "Current development build",
-        summary: "A more capable project catalogue makes it easier to find and inspect detected projects, while GitHub releases gain ready-to-download Windows and source packages.",
+        summary: "ProjectAtlas now recognises declared workspaces and their members, classifies common applications and libraries more accurately, and explains the evidence behind manifestless project discovery.",
+        changes: &[
+            "Added workspace and member detection for Cargo, npm/Yarn package.json workspaces, pnpm, Go workspaces, Gradle multi-project builds, .NET solutions and Python/uv workspaces.",
+            "Recorded workspace roots, declared member projects and human-readable discovery reasons without changing nearest-project file ownership.",
+            "Improved application/library/tooling classification for Rust, JavaScript/TypeScript, Python, .NET and Gradle projects.",
+            "Added heuristic discovery for manifestless projects using entry points and source layouts, with an explanation of the evidence used.",
+            "Partitioned loose source files into bounded first-level directory collections; docs-only folders are no longer absorbed into code collections.",
+            "Expanded real-directory regression fixtures for mixed-language monorepos, nested tooling, workspace membership, repeatable counts and heuristic discovery.",
+            "Incremented snapshot schema to 7 so existing snapshots are rebuilt once with the new project relationships.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.5",
+        title: "PROJECT CATALOGUE & RELEASE PACKAGING",
+        subtitle: "Search, sorting and downloadable releases",
+        summary: "Improved the project catalogue and introduced automated Windows and source-code release downloads.",
         changes: &[
             "Added catalogue search across project names, paths, languages, frameworks and manifest evidence.",
             "Added sorting by name, code lines, file count, source size, dominant language and recent modification.",
-            "Expanded project profiles with language composition, framework and manifest evidence, repository details and largest source files.",
-            "Added Open Folder and Copy Path actions to project profiles.",
-            "Added a Windows release workflow that tests and builds on tag pushes, then attaches a versioned Windows executable, source ZIP and SHA-256 checksums to the GitHub Release.",
+            "Expanded project profiles and added Open Folder and Copy Path actions.",
+            "Added automated Windows release packaging with executable, source ZIP and SHA-256 checksums.",
         ],
     },
     ReleaseEntry {
