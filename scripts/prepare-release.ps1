@@ -45,7 +45,7 @@ if (Test-Path -LiteralPath $SourceArchive) {
     Remove-Item -LiteralPath $SourceArchive -Force
 }
 $ArchivePrefix = "ProjectAtlas-$AppVersion-source/"
-& git -C $ProjectRoot archive --format=zip "--prefix=$ArchivePrefix" HEAD "--output=$SourceArchive"
+& git -C $ProjectRoot archive --format=zip "--prefix=$ArchivePrefix" "--output=$SourceArchive" HEAD
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $SourceArchive)) {
     throw 'Could not create the versioned source archive from the release commit.'
 }
