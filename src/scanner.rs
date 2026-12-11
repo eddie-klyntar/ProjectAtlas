@@ -41,6 +41,7 @@ struct WorkspaceDeclaration {
     ecosystem: &'static str,
     members: Vec<String>,
     excludes: Vec<String>,
+    member_paths: Vec<PathBuf>,
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -393,7 +394,16 @@ pub fn scan_roots(
                 }
 
                 let marker_vec: Vec<String> = candidate.markers.iter().cloned().collect();
-                let fingerprint = fingerprint_files(&assigned_files, &marker_vec);
+                let discovery_reasons: Vec<String> = candidate.discovery_reasons.iter().cloned().collect();
+                let workspace_members: Vec<PathBuf> = candidate.workspace_members.iter().cloned().collect();
+                let fingerprint = fingerprint_project(
+                    &assigned_files,
+                    &marker_vec,
+                    &discovery_reasons,
+                    candidate.is_workspace,
+                    candidate.workspace_root.as_ref(),
+                    &workspace_members,
+                );
                 let git_root = find_git_root(&project_path);
                 let is_git = git_root.is_some();
 
@@ -425,7 +435,7 @@ pub fn scan_roots(
                 } else {
                     project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
                 };
-                let kind = project_kind(&marker_vec);
+                let kind = classify_project(&project_path, &marker_vec, &candidate, is_collection, &assigned_files);
                 let frameworks = detect_frameworks(&project_path, &marker_vec);
                 let (stats, largest_files) = analyse_project_files(&assigned_files);
                 let latest_modified = assigned_files.iter().filter_map(|file| file.modified_unix).max();
@@ -450,6 +460,10 @@ pub fn scan_roots(
                     path: project_path,
                     kind,
                     markers: marker_vec,
+                    discovery_reasons,
+                    is_workspace: candidate.is_workspace,
+                    workspace_root: candidate.workspace_root,
+                    workspace_members,
                     frameworks,
                     is_git,
                     git_root,
@@ -721,6 +735,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Cargo",
+                        member_paths: Vec::new(),
                         members: toml_array_values(&text, "workspace", "members"),
                         excludes: toml_array_values(&text, "workspace", "exclude"),
                         member_paths: Vec::new(),
@@ -742,6 +757,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Node.js",
+                        member_paths: Vec::new(),
                         members: packages,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -754,6 +770,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "pnpm",
+                        member_paths: Vec::new(),
                         members: packages,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -766,6 +783,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Go",
+                        member_paths: Vec::new(),
                         members,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -778,6 +796,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Gradle",
+                        member_paths: Vec::new(),
                         members,
                         excludes: Vec::new(),
                         member_paths: Vec::new(),
@@ -802,6 +821,7 @@ fn collect_workspace_declarations(
                     declarations.push(WorkspaceDeclaration {
                         root: root.clone(),
                         ecosystem: "Python / uv",
+                        member_paths: Vec::new(),
                         members,
                         excludes: toml_array_values(&text, "tool.uv.workspace", "exclude"),
                         member_paths: Vec::new(),
@@ -1033,6 +1053,36 @@ fn is_primary_source_path(path: &Path) -> bool {
         .and_then(|extension| LanguageType::from_file_extension(&extension))
         .map(|language| is_primary_language(&format!("{language:?}")))
         .unwrap_or(false)
+}
+
+fn fingerprint_project(
+    files: &[FileEntry],
+    markers: &[String],
+    discovery_reasons: &[String],
+    is_workspace: bool,
+    workspace_root: Option<&PathBuf>,
+    workspace_members: &[PathBuf],
+) -> u64 {
+    let mut hash = fingerprint_files(files, markers);
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+    feed(&[u8::from(is_workspace)]);
+    if let Some(root) = workspace_root {
+        feed(root.to_string_lossy().as_bytes());
+    }
+    for member in workspace_members {
+        feed(member.to_string_lossy().as_bytes());
+    }
+    for reason in discovery_reasons {
+        feed(reason.as_bytes());
+    }
+    hash
 }
 
 fn fingerprint_files(files: &[FileEntry], markers: &[String]) -> u64 {
