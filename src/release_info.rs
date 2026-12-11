@@ -53,7 +53,7 @@ pub const DIRECT_DEPENDENCIES: &[DependencyCredit] = &[
     DependencyCredit {
         name: "toml",
         version: "0.9.12",
-        purpose: "Structured parsing of Cargo and Python project manifests.",
+        purpose: "Structured parsing of Cargo, Python/Pipfile and other TOML project manifests.",
         url: "https://crates.io/crates/toml",
     },
 ];
@@ -73,7 +73,7 @@ pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
         subtitle: "Current development build",
         summary: "ProjectAtlas now extracts direct dependency declarations and identifies frameworks, runtimes and tools from exact package coordinates or dedicated configuration evidence.",
         changes: &[
-            "Added structured direct-dependency inventory for npm/Yarn, Cargo, Python/uv, Go modules, Gradle, .NET project files and Dart pubspec manifests.",
+            "Added structured direct-dependency inventory for npm/Yarn, Cargo, Python/uv and Pipfile, Go modules, Gradle, Maven POM, .NET project files and Dart pubspec manifests.",
             "Distinguished runtime, development, peer, optional, build, test, indirect and plugin dependency groups where the manifest provides that information.",
             "Replaced raw manifest substring matching with an evidence-based technology registry using exact dependency identifiers and dedicated configuration files.",
             "Added technology categories, declaration/configuration confidence and human-readable evidence to project profiles.",
