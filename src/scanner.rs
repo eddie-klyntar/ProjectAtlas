@@ -2077,6 +2077,23 @@ mod tests {
 
         assert_eq!(snapshot.total_files, expected_indexed);
         assert_eq!(snapshot.projects.len(), 19);
+
+        // A second unchanged workspace scan should reuse the complete project
+        // graph, including member lists and discovery explanations.
+        let second = scan_test_workspace(workspace.path(), Some(snapshot.clone()));
+        assert_eq!(second.cache_hits, snapshot.projects.len());
+        assert_eq!(second.total_files, snapshot.total_files);
+        assert_eq!(second.total_bytes, snapshot.total_bytes);
+        assert_eq!(second.total_code_lines, snapshot.total_code_lines);
+        for previous in &snapshot.projects {
+            let current = second.projects.iter()
+                .find(|project| project.path == previous.path)
+                .expect("cached workspace project should remain present");
+            assert_eq!(current.is_workspace, previous.is_workspace);
+            assert_eq!(current.workspace_root, previous.workspace_root);
+            assert_eq!(current.workspace_members, previous.workspace_members);
+            assert_eq!(current.discovery_reasons, previous.discovery_reasons);
+        }
     }
 
     #[test]
