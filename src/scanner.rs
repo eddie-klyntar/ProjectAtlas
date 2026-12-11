@@ -1522,7 +1522,7 @@ fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Ve
         let Some(file_name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
         let lower = file_name.to_ascii_lowercase();
         let is_manifest = matches!(lower.as_str(),
-            "package.json" | "cargo.toml" | "pyproject.toml" | "go.mod" |
+            "package.json" | "cargo.toml" | "pyproject.toml" | "pipfile" | "pom.xml" | "go.mod" |
             "build.gradle" | "build.gradle.kts" | "pubspec.yaml"
         ) || matches!(
             file.path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).as_deref(),
@@ -1620,6 +1620,8 @@ fn parse_dependency_manifest(file_name: &str, contents: &str, output: &mut Vec<D
         "package.json" => parse_json_dependencies(contents, output),
         "cargo.toml" => parse_cargo_dependencies(contents, output),
         "pyproject.toml" => parse_python_dependencies(contents, output),
+        "pipfile" => parse_pipfile_dependencies(contents, output),
+        "pom.xml" => parse_maven_dependencies(contents, output),
         "go.mod" => parse_go_dependencies(contents, output),
         "build.gradle" | "build.gradle.kts" => parse_gradle_dependencies(contents, output),
         "pubspec.yaml" => parse_pub_dependencies(contents, output),
@@ -1731,6 +1733,49 @@ fn parse_pep508_requirement(requirement: &str) -> (String, Option<String>) {
     let name = value[..end].trim().to_owned();
     let version = value[end..].trim();
     (name, if version.is_empty() { None } else { Some(version.to_owned()) })
+}
+
+fn parse_pipfile_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else { return; };
+    for (section, group) in [("packages", "runtime"), ("dev-packages", "development")] {
+        if let Some(table) = value.get(section).and_then(toml::Value::as_table) {
+            for (name, specification) in table {
+                let version = specification.as_str().map(str::to_owned)
+                    .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
+                push_dependency(output, "pypi", name, version, group, "Pipfile");
+            }
+        }
+    }
+}
+
+fn parse_maven_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
+    let lower = contents.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(relative) = lower[cursor..].find("<dependency>") {
+        let start = cursor + relative;
+        let Some(end_relative) = lower[start..].find("</dependency>") else { break; };
+        let end = start + end_relative;
+        let block = &contents[start..end];
+        let group_id = xml_element_text(block, "groupId");
+        let artifact_id = xml_element_text(block, "artifactId");
+        let version = xml_element_text(block, "version");
+        let scope = xml_element_text(block, "scope").unwrap_or_else(|| "compile".to_owned());
+        let in_management = lower[..start].rfind("<dependencymanagement")
+            .is_some_and(|opening| lower[..start].rfind("</dependencymanagement>")
+                .map(|closing| opening > closing).unwrap_or(true));
+        if let (Some(group_id), Some(artifact_id)) = (group_id, artifact_id) {
+            let group = if in_management { "managed" } else {
+                match scope.to_ascii_lowercase().as_str() {
+                    "test" => "test",
+                    "provided" | "system" => "provided",
+                    "runtime" => "runtime",
+                    _ => "compile",
+                }
+            };
+            push_dependency(output, "maven", &format!("{group_id}:{artifact_id}"), version, group, "pom.xml");
+        }
+        cursor = end + "</dependency>".len();
+    }
 }
 
 fn parse_go_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
@@ -1853,7 +1898,7 @@ fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Ve
         let Some(file_name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
         let lower = file_name.to_ascii_lowercase();
         let supported = matches!(lower.as_str(),
-            "package.json" | "cargo.toml" | "pyproject.toml" | "go.mod" |
+            "package.json" | "cargo.toml" | "pyproject.toml" | "pipfile" | "pom.xml" | "go.mod" |
             "build.gradle" | "build.gradle.kts" | "pubspec.yaml")
             || matches!(file.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
                 Some("csproj" | "fsproj" | "vbproj"));
@@ -2455,6 +2500,34 @@ pydantic = "^2.0"
         assert!(dependencies.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "optional:dev"));
         assert!(dependencies.iter().any(|dependency| dependency.name == "pydantic" && dependency.group == "runtime"));
         assert!(!dependencies.iter().any(|dependency| dependency.name == "python"));
+    }
+
+    #[test]
+    fn parses_pipfile_and_maven_direct_dependency_declarations() {
+        let pipfile = r#"
+[packages]
+django = ">=5"
+requests = "*"
+
+[dev-packages]
+pytest = ">=8"
+"#;
+        let mut python = Vec::new();
+        parse_pipfile_dependencies(pipfile, &mut python);
+        assert!(python.iter().any(|dependency| dependency.name == "django" && dependency.group == "runtime"));
+        assert!(python.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "development"));
+
+        let pom = r#"<project><dependencies>
+            <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId><version>3.3.0</version></dependency>
+            <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10</version><scope>test</scope></dependency>
+        </dependencies><dependencyManagement><dependencies>
+            <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>3.3.0</version><type>pom</type></dependency>
+        </dependencies></dependencyManagement></project>"#;
+        let mut java = Vec::new();
+        parse_maven_dependencies(pom, &mut java);
+        assert!(java.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-starter-web" && dependency.group == "compile"));
+        assert!(java.iter().any(|dependency| dependency.name == "org.junit.jupiter:junit-jupiter" && dependency.group == "test"));
+        assert!(java.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-dependencies" && dependency.group == "managed"));
     }
 
     #[test]
