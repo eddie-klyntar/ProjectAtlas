@@ -83,8 +83,8 @@ pub fn scan_roots(
     }
 
     // Reuse per-project Tokei results when the filtered project file set and file
-    // metadata fingerprint are unchanged. Schema 6 adds separate exclusion counters;
-    // older snapshots are re-analysed once to establish the current scan statistics.
+    // metadata fingerprint and discovery relationships are unchanged. Schema 7 adds
+    // workspace/classification metadata, so earlier snapshots are rebuilt once.
     let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
     let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
         .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
@@ -948,7 +948,8 @@ fn parse_solution_project_paths(text: &str, root: &Path) -> Vec<PathBuf> {
         for value in quoted_strings(line) {
             let lower_value = value.to_ascii_lowercase();
             if [".csproj", ".fsproj", ".vbproj"].iter().any(|ext| lower_value.ends_with(ext)) {
-                let full = root.join(&value);
+                let normalized = value.replace('\\', "/");
+                let full = root.join(normalized);
                 let project_dir = full.parent().unwrap_or(root).canonicalize()
                     .unwrap_or_else(|_| full.parent().unwrap_or(root).to_path_buf());
                 result.insert(project_dir);
