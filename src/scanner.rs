@@ -1664,11 +1664,16 @@ fn walk_cargo_dependency_tables(value: &toml::Value, path: &str, output: &mut Ve
     let Some(table) = value.as_table() else { return; };
     for (key, child) in table {
         let child_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
-        let group = match key.as_str() {
-            "dependencies" => Some(if path.contains("workspace") { "workspace" } else { "runtime" }),
-            "dev-dependencies" => Some("development"),
-            "build-dependencies" => Some("build"),
-            _ => None,
+        let known_dependency_context = path.is_empty() || path == "workspace" || path.starts_with("target.");
+        let group = if known_dependency_context {
+            match key.as_str() {
+                "dependencies" => Some(if path == "workspace" { "workspace" } else { "runtime" }),
+                "dev-dependencies" => Some("development"),
+                "build-dependencies" => Some("build"),
+                _ => None,
+            }
+        } else {
+            None
         };
         if let Some(group) = group {
             if let Some(dependencies) = child.as_table() {
@@ -1720,6 +1725,18 @@ fn parse_python_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
                     let version = specification.as_str().map(str::to_owned)
                         .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
                     push_dependency(output, "pypi", name, version, group, "pyproject.toml");
+                }
+            }
+        }
+        if let Some(groups) = poetry.get("group").and_then(toml::Value::as_table) {
+            for (group_name, group_value) in groups {
+                if let Some(table) = group_value.get("dependencies").and_then(toml::Value::as_table) {
+                    for (name, specification) in table {
+                        let version = specification.as_str().map(str::to_owned)
+                            .or_else(|| specification.get("version").and_then(toml::Value::as_str).map(str::to_owned));
+                        push_dependency(output, "pypi", name, version,
+                            &format!("poetry:{group_name}"), "pyproject.toml");
+                    }
                 }
             }
         }
@@ -2492,6 +2509,9 @@ dev = ["pytest>=8"]
 [tool.poetry.dependencies]
 python = "^3.12"
 pydantic = "^2.0"
+
+[tool.poetry.group.dev.dependencies]
+ruff = "^0.9"
 "#;
         let mut dependencies = Vec::new();
         parse_python_dependencies(manifest, &mut dependencies);
@@ -2499,6 +2519,7 @@ pydantic = "^2.0"
         assert!(dependencies.iter().any(|dependency| dependency.name == "SQLAlchemy" && dependency.group == "runtime"));
         assert!(dependencies.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "optional:dev"));
         assert!(dependencies.iter().any(|dependency| dependency.name == "pydantic" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "ruff" && dependency.group == "poetry:dev"));
         assert!(!dependencies.iter().any(|dependency| dependency.name == "python"));
     }
 
