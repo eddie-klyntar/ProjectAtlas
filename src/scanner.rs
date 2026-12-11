@@ -70,8 +70,8 @@ pub fn scan_roots(
     }
 
     // Reuse per-project Tokei results when the filtered project file set and file
-    // metadata fingerprint are unchanged. Schema 5 introduces the pre-analysis
-    // file filter, so older snapshots are re-analysed once without excluded assets.
+    // metadata fingerprint are unchanged. Schema 6 adds separate exclusion counters;
+    // older snapshots are re-analysed once to establish the current scan statistics.
     let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
     let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
         .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
@@ -127,7 +127,7 @@ pub fn scan_roots(
             .threads(worker_count)
             // Do not set WalkBuilder::max_filesize here: we need to see the path
             // and metadata for oversized source candidates so they can be counted
-            // as pre-filtered, while still never opening their contents.
+            // separately from extension-filtered files, while never opening contents.
             .hidden(false)
             .git_ignore(true)
             .git_global(true)
@@ -397,14 +397,14 @@ pub fn scan_roots(
                 let project_bytes = assigned_files.iter()
                     .filter(|file| file.analysis_eligible)
                     .map(|file| file.size)
-                    .sum();
+                    .fold(0u64, u64::saturating_add);
                 let project_files = assigned_files.iter()
                     .filter(|file| file.analysis_eligible)
                     .count();
                 let source_code_lines = stats.iter()
                     .filter(|language| is_primary_language(&language.name))
                     .map(|language| language.code_lines)
-                    .sum::<usize>();
+                    .fold(0usize, usize::saturating_add);
                 let dominant_language = stats.iter()
                     .filter(|language| is_primary_language(&language.name) && language.code_lines > 0)
                     .max_by_key(|language| language.code_lines)
@@ -1105,6 +1105,7 @@ mod tests {
         oversized.set_len(MAX_ANALYSED_FILE_BYTES + 1).unwrap();
 
         let first = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&first);
         let project = first.projects.iter()
             .find(|project| project.path == app)
             .expect("manifest-backed project should be discovered");
@@ -1126,8 +1127,10 @@ mod tests {
         );
         assert_eq!(first.total_code_lines, project.code_lines);
         assert!(project.largest_files.iter().all(|file| {
-            !filtered.iter().any(|name| file.path.ends_with(name))
-                && file.path.file_name().is_some_and(|name| name != "oversized.rs")
+            let file_name = file.path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            !filtered.contains(&file_name) && file_name != "oversized.rs"
         }));
 
         // An unchanged second scan must produce the same user-visible totals while
@@ -1156,6 +1159,7 @@ mod tests {
         workspace.write("apps/desktop/tools/web/src/main.ts", "export const value = 1;\n");
 
         let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
         let desktop_path = workspace.path().join("apps/desktop");
         let web_path = desktop_path.join("tools/web");
         let desktop = snapshot.projects.iter()
@@ -1179,6 +1183,7 @@ mod tests {
         workspace.write("docs/README.md", "# Notes\n");
 
         let snapshot = scan_test_workspace(workspace.path(), None);
+        assert_snapshot_totals_match_projects(&snapshot);
         let collection = snapshot.projects.iter()
             .find(|project| project.path == workspace.path())
             .expect("loose source collection should use the scan root");
@@ -1188,6 +1193,45 @@ mod tests {
         assert!(collection.markers.iter().any(|marker| marker == "Loose source files"));
         assert_eq!(collection.files, 3);
         assert_eq!(snapshot.total_files, 3);
+    }
+
+    #[test]
+    fn schema_five_snapshots_keep_the_legacy_exclusion_total_until_rescan() {
+        let json = r#"{
+            "schema_version": 5,
+            "scanned_at_unix": 0,
+            "scanned_roots": [],
+            "projects": [],
+            "languages": [],
+            "total_files": 0,
+            "total_bytes": 0,
+            "total_code_lines": 0,
+            "repositories": 0,
+            "framework_counts": [],
+            "errors": [],
+            "excluded_files": 17
+        }"#;
+        let snapshot: ScanSnapshot = serde_json::from_str(json)
+            .expect("schema-five snapshot should remain readable");
+        assert_eq!(snapshot.schema_version, 5);
+        assert_eq!(snapshot.excluded_files, 17);
+        assert_eq!(snapshot.prefiltered_files, 0);
+        assert_eq!(snapshot.oversized_files, 0);
+    }
+
+    fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
+        assert_eq!(
+            snapshot.total_files,
+            snapshot.projects.iter().map(|project| project.files).sum::<usize>()
+        );
+        assert_eq!(
+            snapshot.total_bytes,
+            snapshot.projects.iter().map(|project| project.total_bytes).sum::<u64>()
+        );
+        assert_eq!(
+            snapshot.total_code_lines,
+            snapshot.projects.iter().map(|project| project.code_lines).sum::<usize>()
+        );
     }
 
 }
