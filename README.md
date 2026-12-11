@@ -295,6 +295,6 @@ ProjectAtlas is distributed under the MIT licence. Third-party crates and bundle
 
 - Added per-scan timing measurements for directory traversal, project grouping, and project analysis/cache reuse, alongside total wall-clock scan duration.
 - Added the **About ProjectAtlas** page with project details, creator and AI-assistance credits, direct dependency versions, upstream package links and licensing information.
-- Added the **What's New** page with in-app release history. Future releases should add their user-visible changes to the `RELEASE_HISTORY` list in `src/app.rs`.
+- Added the **What's New** page with in-app release history. Future releases should add their user-visible changes to the `RELEASE_HISTORY` list in `src/release_info.rs`.
 - Added scan-phase timings to the Overview scan-footprint panel. Existing snapshots remain readable; phase timings appear after a scan with the new build.
 - Cargo package version: `0.1.8`; user-facing application version: `0.1.4`.
