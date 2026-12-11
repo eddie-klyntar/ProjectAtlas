@@ -79,7 +79,7 @@ pub struct ScanSnapshot {
     pub traversal_duration_ms: u64,
     /// Time spent assigning files to detected projects and building the project catalogue.
     #[serde(default)]
-    pub project_discovery_duration_ms: u64,
+    pub project_grouping_duration_ms: u64,
     /// Time spent analysing project files with Tokei and reusing cached project results.
     #[serde(default)]
     pub analysis_duration_ms: u64,
