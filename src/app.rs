@@ -3,7 +3,9 @@ use crate::scanner::{self, ScanEvent};
 use crate::release_info::{APP_VERSION, DIRECT_DEPENDENCIES, RELEASE_HISTORY};
 use eframe::egui::{self, Align, Color32, FontId, Frame, Layout, RichText, CornerRadius, Stroke, Vec2};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::thread;
@@ -33,9 +35,33 @@ pub struct ProjectAtlasApp {
     receiver: Option<Receiver<ScanEvent>>,
     scan_cancel: Option<Arc<AtomicBool>>,
     selected_project: Option<PathBuf>,
+    project_sort: ProjectSort,
     language_sort: LanguageSort,
     show_drive_scan_warning: bool,
     force_full_reanalysis: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProjectSort {
+    Name,
+    CodeLines,
+    Files,
+    Size,
+    DominantLanguage,
+    RecentlyModified,
+}
+
+impl ProjectSort {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::CodeLines => "Code lines",
+            Self::Files => "File count",
+            Self::Size => "Source size",
+            Self::DominantLanguage => "Dominant language",
+            Self::RecentlyModified => "Recently modified",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +92,7 @@ impl ProjectAtlasApp {
             receiver: None,
             scan_cancel: None,
             selected_project: None,
+            project_sort: ProjectSort::Name,
             language_sort: LanguageSort::Projects,
             show_drive_scan_warning: false,
             force_full_reanalysis: false,
@@ -607,31 +634,74 @@ finally in one view.").size(27.0).strong().color(TEXT));
     }
 
     fn render_projects(&mut self, ui: &mut egui::Ui) {
-        let Some(snapshot) = self.snapshot.clone() else { empty_hint(ui, "Run your first scan to populate the project catalogue."); return; };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{} PROJECTS", snapshot.projects.len())).strong().color(CYAN).size(10.0));
-            ui.label(RichText::new("· Select a project to inspect its technology profile").color(MUTED).size(10.0));
+        let Some(snapshot) = self.snapshot.clone() else {
+            empty_hint(ui, "Run your first scan to populate the project catalogue.");
+            return;
+        };
+
+        let mut filtered: Vec<ProjectInfo> = snapshot.projects.into_iter()
+            .filter(|project| project_matches_query(project, &self.search))
+            .collect();
+        sort_project_catalogue(&mut filtered, self.project_sort);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("{} / {} PROJECTS", filtered.len(), self.snapshot.as_ref().map_or(0, |snapshot| snapshot.projects.len())).strong().color(CYAN).size(10.0));
+            ui.label(RichText::new("· Search by name, path, language, framework or manifest").color(MUTED).size(9.5));
+            ui.add_space(8.0);
+            egui::ComboBox::from_id_salt("project-catalogue-sort")
+                .selected_text(format!("Sort: {}", self.project_sort.label()))
+                .show_ui(ui, |ui| {
+                    for sort in [
+                        ProjectSort::Name,
+                        ProjectSort::CodeLines,
+                        ProjectSort::Files,
+                        ProjectSort::Size,
+                        ProjectSort::DominantLanguage,
+                        ProjectSort::RecentlyModified,
+                    ] {
+                        ui.selectable_value(&mut self.project_sort, sort, sort.label());
+                    }
+                });
         });
         ui.add_space(9.0);
-        let query = self.search.to_lowercase();
-        let filtered: Vec<ProjectInfo> = snapshot.projects.into_iter().filter(|project| {
-            query.is_empty() || project.name.to_lowercase().contains(&query) || project.path.display().to_string().to_lowercase().contains(&query) || project.kind.to_lowercase().contains(&query) || project.frameworks.iter().any(|f| f.to_lowercase().contains(&query))
-        }).collect();
+
+        let selected_project = self.selected_project.as_ref()
+            .and_then(|path| filtered.iter().find(|project| &project.path == path))
+            .cloned();
+        let mut open_folder: Option<PathBuf> = None;
+        let mut copy_folder: Option<PathBuf> = None;
+
         ui.columns(2, |columns| {
-            panel(&mut columns[0], "PROJECT CATALOGUE", "Detected workspaces", |ui| {
-                egui::ScrollArea::vertical().max_height(570.0).show(ui, |ui| {
+            panel(&mut columns[0], "PROJECT CATALOGUE", "Detected applications, workspaces and script collections", |ui| {
+                egui::ScrollArea::vertical().max_height(600.0).show(ui, |ui| {
                     for project in &filtered {
                         let selected = self.selected_project.as_ref() == Some(&project.path);
-                        let row = Frame::new().fill(if selected { PANEL_HI } else { Color32::TRANSPARENT })
-                            .corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::symmetric(8, 7)).show(ui, |ui| {
+                        let row = Frame::new()
+                            .fill(if selected { PANEL_HI } else { Color32::TRANSPARENT })
+                            .stroke(if selected { Stroke::new(1.0, BORDER) } else { Stroke::NONE })
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(9, 8))
+                            .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(if project.is_collection { "≋" } else { "▣" }).color(if project.is_collection { AMBER } else { CYAN }));
+                                    ui.label(RichText::new(if project.is_collection { "≋" } else { "▣" })
+                                        .color(if project.is_collection { AMBER } else { CYAN }).size(15.0));
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(&project.name).strong().color(TEXT).size(11.0));
-                                        ui.label(RichText::new(format!("{} · {} files", project.kind, project.files)).color(MUTED).size(9.0));
+                                        ui.label(RichText::new(format!("{} · {} files · {} LOC",
+                                            project.kind,
+                                            format_number(project.files as u64),
+                                            format_number(project.code_lines as u64)))
+                                            .color(MUTED).size(9.0));
+                                        ui.label(RichText::new(project.path.display().to_string())
+                                            .color(MUTED).size(8.0));
                                     });
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(RichText::new(project.dominant_language.as_deref().unwrap_or("—")).color(BLUE).size(9.0));
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(project.dominant_language.as_deref().unwrap_or("—"))
+                                                .color(BLUE).size(9.0).strong());
+                                            ui.label(RichText::new(format_bytes(project.total_bytes))
+                                                .color(MUTED).size(8.5));
+                                        });
                                     });
                                 });
                             });
@@ -639,36 +709,107 @@ finally in one view.").size(27.0).strong().color(TEXT));
                             self.selected_project = Some(project.path.clone());
                         }
                     }
-                    if filtered.is_empty() { empty_hint(ui, "No projects match this search."); }
+                    if filtered.is_empty() {
+                        empty_hint(ui, "No projects match this search. Try a different name, path, language or framework.");
+                    }
                 });
             });
-            panel(&mut columns[1], "PROJECT PROFILE", "Selected project details", |ui| {
-                if let Some(project) = self.selected_project.as_ref().and_then(|path| filtered.iter().find(|project| &project.path == path)) {
-                    ui.label(RichText::new(&project.name).size(18.0).strong().color(TEXT));
+
+            panel(&mut columns[1], "PROJECT PROFILE", "Technology, source footprint and project evidence", |ui| {
+                if let Some(project) = selected_project.as_ref() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&project.name).size(18.0).strong().color(TEXT));
+                        if project.is_collection { tag(ui, "SCRIPT COLLECTION", AMBER); }
+                    });
                     ui.label(RichText::new(&project.kind).size(10.0).color(CYAN));
                     ui.add_space(8.0);
+
                     detail_row(ui, "Location", &project.path.display().to_string());
-                    detail_row(ui, "Git repository", if project.is_git { "Detected" } else { "Not detected" });
-                    detail_row(ui, "Indexed source files", &project.files.to_string());
+                    detail_row(ui, "Indexed source files", &format_number(project.files as u64));
                     detail_row(ui, "Project footprint", &format_bytes(project.total_bytes));
                     detail_row(ui, "Source-code lines", &format_number(project.code_lines as u64));
                     detail_row(ui, "Dominant language", project.dominant_language.as_deref().unwrap_or("—"));
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("FRAMEWORKS").size(9.0).strong().color(MUTED));
-                    if project.frameworks.is_empty() { empty_hint(ui, "No known framework signature detected."); }
-                    ui.horizontal_wrapped(|ui| for framework in &project.frameworks { tag(ui, framework, PURPLE); });
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("LANGUAGE BREAKDOWN").size(9.0).strong().color(MUTED));
-                    for (index, language) in project.languages.iter().take(12).enumerate() {
-                        language_bar(ui, language, language.code_lines as f32 / project.code_lines.max(1) as f32, index);
+                    detail_row(ui, "Last modified", &format_relative_time(project.last_modified_unix));
+                    detail_row(ui, "Git repository", if project.is_git { "Detected" } else { "Not detected" });
+                    if let Some(root) = &project.git_root {
+                        detail_row(ui, "Repository root", &root.display().to_string());
                     }
+
+                    ui.add_space(9.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("OPEN FOLDER").clicked() {
+                            open_folder = Some(project.path.clone());
+                        }
+                        if ui.button("COPY PATH").clicked() {
+                            copy_folder = Some(project.path.clone());
+                        }
+                    });
+
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("LANGUAGE COMPOSITION").size(9.0).strong().color(MUTED));
+                    let mut languages = project.languages.clone();
+                    languages.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.name.cmp(&b.name)));
+                    if languages.is_empty() {
+                        empty_hint(ui, "No language breakdown is available.");
+                    }
+                    for (index, language) in languages.iter().take(12).enumerate() {
+                        let proportion = language.code_lines as f32 / project.code_lines.max(1) as f32;
+                        language_bar(ui, language, proportion, index);
+                    }
+
                     ui.add_space(8.0);
-                    ui.label(RichText::new(format!("Manifests: {}", project.markers.join(" · "))).size(9.0).color(MUTED));
+                    ui.label(RichText::new("FRAMEWORKS & TOOLS").size(9.0).strong().color(MUTED));
+                    if project.frameworks.is_empty() {
+                        empty_hint(ui, "No known framework signature detected.");
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            for framework in &project.frameworks { tag(ui, framework, PURPLE); }
+                        });
+                    }
+
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("DISCOVERY EVIDENCE / MANIFESTS").size(9.0).strong().color(MUTED));
+                    if project.markers.is_empty() {
+                        empty_hint(ui, "No manifest or project marker was recorded.");
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            for marker in &project.markers { tag(ui, marker, BLUE); }
+                        });
+                    }
+
+                    if !project.largest_files.is_empty() {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("LARGEST SOURCE FILES").size(9.0).strong().color(MUTED));
+                        for file in project.largest_files.iter().take(5) {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(file.path.file_name().and_then(|name| name.to_str()).unwrap_or("Source file"))
+                                        .strong().color(TEXT).size(9.0));
+                                    ui.label(RichText::new(file.language.as_str()).color(MUTED).size(8.0));
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(RichText::new(format!("{} LOC", format_number(file.code_lines as u64)))
+                                        .color(CYAN).size(8.5));
+                                });
+                            });
+                        }
+                    }
                 } else {
                     empty_hint(ui, "Choose a project from the catalogue to inspect its profile.");
                 }
             });
         });
+
+        if let Some(path) = open_folder {
+            self.status = match open_project_folder(&path) {
+                Ok(()) => format!("Opened project folder · {}", path.display()),
+                Err(error) => format!("Could not open project folder · {error}"),
+            };
+        }
+        if let Some(path) = copy_folder {
+            ui.ctx().copy_text(path.display().to_string());
+            self.status = "Project path copied to clipboard.".to_owned();
+        }
     }
 
     fn render_languages(&mut self, ui: &mut egui::Ui) {
@@ -895,6 +1036,60 @@ finally in one view.").size(27.0).strong().color(TEXT));
 
 }
 
+fn project_matches_query(project: &ProjectInfo, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() { return true; }
+    project.name.to_lowercase().contains(&query)
+        || project.path.display().to_string().to_lowercase().contains(&query)
+        || project.kind.to_lowercase().contains(&query)
+        || project.dominant_language.as_deref().is_some_and(|language| language.to_lowercase().contains(&query))
+        || project.frameworks.iter().any(|framework| framework.to_lowercase().contains(&query))
+        || project.markers.iter().any(|marker| marker.to_lowercase().contains(&query))
+        || project.languages.iter().any(|language| language.name.to_lowercase().contains(&query))
+}
+
+fn sort_project_catalogue(projects: &mut [ProjectInfo], sort: ProjectSort) {
+    projects.sort_by(|a, b| {
+        let order = match sort {
+            ProjectSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            ProjectSort::CodeLines => b.code_lines.cmp(&a.code_lines),
+            ProjectSort::Files => b.files.cmp(&a.files),
+            ProjectSort::Size => b.total_bytes.cmp(&a.total_bytes),
+            ProjectSort::DominantLanguage => a.dominant_language.as_deref().unwrap_or("")
+                .to_lowercase().cmp(&b.dominant_language.as_deref().unwrap_or("").to_lowercase()),
+            ProjectSort::RecentlyModified => b.last_modified_unix.cmp(&a.last_modified_unix),
+        };
+        order.then_with(|| a.path.cmp(&b.path))
+    });
+}
+
+fn format_relative_time(timestamp: Option<u64>) -> String {
+    let Some(timestamp) = timestamp else { return "Unknown".to_owned(); };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let elapsed = now.saturating_sub(timestamp);
+    if elapsed < 60 { return "Just now".to_owned(); }
+    if elapsed < 3_600 { return format!("{} min ago", elapsed / 60); }
+    if elapsed < 86_400 { return format!("{} hr ago", elapsed / 3_600); }
+    if elapsed < 2_592_000 { return format!("{} days ago", elapsed / 86_400); }
+    if elapsed < 31_536_000 { return format!("{} months ago", elapsed / 2_592_000); }
+    format!("{} years ago", elapsed / 31_536_000)
+}
+
+fn open_project_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer.exe").arg(path).spawn().map(|_| ())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(path).spawn().map(|_| ())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(path).spawn().map(|_| ())
+    }
+}
+
 #[derive(Default)]
 struct BTreeCounter(std::collections::BTreeMap<String, usize>);
 
@@ -1078,5 +1273,59 @@ pub fn configure_theme(ctx: &egui::Context) {
         style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(12.0));
         style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     });
+#[cfg(test)]
+mod project_catalogue_tests {
+    use super::*;
+
+    fn fixture(name: &str, path: &str, files: usize, bytes: u64, lines: usize, language: &str, modified: Option<u64>) -> ProjectInfo {
+        ProjectInfo {
+            name: name.to_owned(),
+            path: PathBuf::from(path),
+            kind: "Application".to_owned(),
+            files,
+            total_bytes: bytes,
+            code_lines: lines,
+            dominant_language: Some(language.to_owned()),
+            last_modified_unix: modified,
+            markers: vec!["Cargo manifest".to_owned()],
+            frameworks: vec!["egui".to_owned()],
+            ..ProjectInfo::default()
+        }
+    }
+
+    #[test]
+    fn project_catalogue_search_matches_name_path_language_framework_and_manifest() {
+        let project = fixture("AtlasDesk", r"D:\Projects\AtlasDesk", 12, 4096, 800, "Rust", Some(100));
+        assert!(project_matches_query(&project, "atlas"));
+        assert!(project_matches_query(&project, "D:\\Projects"));
+        assert!(project_matches_query(&project, "rust"));
+        assert!(project_matches_query(&project, "EGUI"));
+        assert!(project_matches_query(&project, "cargo manifest"));
+        assert!(!project_matches_query(&project, "unrelated"));
+        assert!(project_matches_query(&project, "   "));
+    }
+
+    #[test]
+    fn project_catalogue_sort_orders_size_files_code_and_recent_activity() {
+        let alpha = fixture("Alpha", "D:/Alpha", 2, 200, 100, "Rust", Some(10));
+        let beta = fixture("Beta", "D:/Beta", 9, 100, 900, "Go", Some(30));
+        let gamma = fixture("Gamma", "D:/Gamma", 4, 500, 400, "Python", None);
+
+        let mut projects = vec![alpha.clone(), beta.clone(), gamma.clone()];
+        sort_project_catalogue(&mut projects, ProjectSort::CodeLines);
+        assert_eq!(projects[0].name, "Beta");
+        sort_project_catalogue(&mut projects, ProjectSort::Files);
+        assert_eq!(projects[0].name, "Beta");
+        sort_project_catalogue(&mut projects, ProjectSort::Size);
+        assert_eq!(projects[0].name, "Gamma");
+        sort_project_catalogue(&mut projects, ProjectSort::RecentlyModified);
+        assert_eq!(projects[0].name, "Beta");
+        assert_eq!(projects[2].name, "Gamma");
+        sort_project_catalogue(&mut projects, ProjectSort::Name);
+        assert_eq!(projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Beta", "Gamma"]);
+    }
+}
+
+
 }
 
