@@ -6,7 +6,7 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 
 ## What is in 0.1.7
 
-- Structured direct-dependency inventory for npm/Yarn `package.json`, Cargo `Cargo.toml`, Python `pyproject.toml`, Go `go.mod`, Gradle build files, .NET project files, and Dart `pubspec.yaml`.
+- Structured direct-dependency inventory for npm/Yarn `package.json`, Cargo `Cargo.toml`, Python `pyproject.toml` / `Pipfile`, Go `go.mod`, Gradle and Maven build files, .NET project files, and Dart `pubspec.yaml`.
 - Dependency groups distinguish runtime, development, peer, optional, build, test, indirect, plugin and other manifest-provided roles.
 - Framework and tool recognition is based on exact dependency identifiers or dedicated configuration files rather than raw substring matches.
 - Technology records include a category, whether the evidence is a dependency declaration or configuration file, and human-readable evidence.
