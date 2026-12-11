@@ -1,10 +1,15 @@
-# ProjectAtlas 0.1.7
+# ProjectAtlas 0.1.8
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## What is in 0.1.7
+## What is in 0.1.8
+
+- Tokei analysis is processed in bounded batches limited by both file count and total input size, reducing long uninterruptible work on very large projects.
+- Scan cancellation is checked between analysis batches and during dependency / technology extraction; large projects report source-file analysis progress.
+- Duplicate project names receive deterministic path-based ordering, keeping snapshots and exports stable.
+
 
 - Structured direct-dependency inventory for npm/Yarn `package.json`, Cargo `Cargo.toml`, Python `pyproject.toml` / `Pipfile`, Go `go.mod`, Gradle and Maven build files, .NET project files, and Dart `pubspec.yaml`.
 - Dependency groups distinguish runtime, development, peer, optional, build, test, indirect, plugin and other manifest-provided roles.
@@ -154,7 +159,7 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.7 continues the functional foundation, not a full static-analysis suite.
+0.1.8 continues the functional foundation, not a full static-analysis suite.
 
 - Dependency inventory covers supported direct declarations only; transitive resolution, lockfile analysis and dependency-version conflict resolution are not implemented.
 - Project discovery combines known manifests, workspace declarations and bounded entry-point heuristics. Unsupported workspace manifest formats may still be represented as ordinary projects or loose collections.
@@ -168,6 +173,13 @@ The development profile disables debug symbols and incremental compilation to ke
 
 MIT. Third-party crates retain their respective licences.
 
+
+## 0.1.8 engine refinement
+
+- User-facing application version: `0.1.8`; Cargo package version: `0.1.12`.
+- Tokei source analysis now runs in bounded batches (at most 128 files and approximately 32 MiB of input per invocation).
+- The Stop action is checked between batches and while processing manifest / technology evidence. A currently running Tokei batch must finish before cancellation is observed.
+- Large projects report their source-file analysis progress; duplicate project names are ordered by path for stable snapshots.
 
 ## 0.1.7 release and publishing
 

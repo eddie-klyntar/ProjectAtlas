@@ -64,6 +64,10 @@ const SKIP_DIRS: &[&str] = &[
 
 // Avoid loading giant generated or bundled files into the language analyser.
 const MAX_ANALYSED_FILE_BYTES: u64 = 8 * 1024 * 1024;
+// Bound each Tokei invocation by both file count and total input size so a
+// single enormous project cannot monopolise analysis or delay cancellation.
+const ANALYSIS_BATCH_MAX_FILES: usize = 128;
+const ANALYSIS_BATCH_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
@@ -454,9 +458,26 @@ pub fn scan_roots(
                     project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
                 };
                 let kind = classify_project(&project_path, &marker_vec, &candidate, is_collection, &assigned_files);
-                let (dependencies, technologies) = analyse_technology_inventory(&assigned_files);
+                let Some((dependencies, technologies)) =
+                    analyse_technology_inventory(&assigned_files, cancel.as_ref()) else {
+                        return None;
+                    };
                 let frameworks = technologies.iter().map(|technology| technology.name.clone()).collect();
-                let (stats, largest_files) = analyse_project_files(&assigned_files);
+                let project_label = project_path.display().to_string();
+                let file_progress_sender = progress_sender.clone();
+                let Some((stats, largest_files)) = analyse_project_files(
+                    &assigned_files,
+                    cancel.as_ref(),
+                    |processed, total| {
+                        if total > ANALYSIS_BATCH_MAX_FILES {
+                            let _ = file_progress_sender.send(ScanEvent::Progress(format!(
+                                "Analysing {project_label} · {processed}/{total} source files"
+                            )));
+                        }
+                    },
+                ) else {
+                    return None;
+                };
                 let latest_modified = assigned_files.iter().filter_map(|file| file.modified_unix).max();
                 let project_bytes = assigned_files.iter()
                     .filter(|file| file.analysis_eligible)
@@ -533,7 +554,12 @@ pub fn scan_roots(
     }
 
     snapshot.repositories = unique_git_roots.len();
-    snapshot.projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    // HashMap grouping does not promise iteration order. Use the path as a
+    // stable tie-breaker so duplicate project names yield repeatable snapshots.
+    snapshot.projects.sort_by(|a, b| {
+        a.name.to_lowercase().cmp(&b.name.to_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
 
     // Derive workspace totals from the final project catalogue. This keeps the
     // overview and exported snapshot consistent with the projects actually stored.
@@ -1515,9 +1541,13 @@ const TECHNOLOGY_RULES: &[TechnologyRule] = &[
     TechnologyRule { ecosystem: "pub", dependency: "bloc", name: "BLoC", category: "State management" },
 ];
 
-fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Vec<TechnologyInfo>) {
+fn analyse_technology_inventory(
+    files: &[FileEntry],
+    cancel: &AtomicBool,
+) -> Option<(Vec<DependencyInfo>, Vec<TechnologyInfo>)> {
     let mut dependencies = Vec::<DependencyInfo>::new();
     for file in files {
+        if cancel.load(Ordering::Relaxed) { return None; }
         if file.size > 1024 * 1024 { continue; }
         let Some(file_name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
         let lower = file_name.to_ascii_lowercase();
@@ -1543,6 +1573,7 @@ fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Ve
 
     let mut technologies = BTreeMap::<String, TechnologyInfo>::new();
     for dependency in &dependencies {
+        if cancel.load(Ordering::Relaxed) { return None; }
         for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
             rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
         }) {
@@ -1551,27 +1582,35 @@ fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Ve
                     dependency.version_requirement.as_deref().map(|v| format!(" · {v}")).unwrap_or_default()));
         }
     }
-    record_configured_technologies(files, &mut technologies);
+    if !record_configured_technologies(files, &mut technologies, cancel) { return None; }
 
-    if let Some(pubspec) = files.iter().find(|file| {
-        file.path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("pubspec.yaml"))
-    }) {
-        if let Some(contents) = read_small_manifest(&pubspec.path, 512 * 1024) {
+    for file in files {
+        if cancel.load(Ordering::Relaxed) { return None; }
+        if !file.path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("pubspec.yaml")) {
+            continue;
+        }
+        if let Some(contents) = read_small_manifest(&file.path, 512 * 1024) {
             if contents.lines().any(|line| line.trim().eq_ignore_ascii_case("sdk: flutter")) {
                 record_technology(&mut technologies, "Flutter", "UI framework", "Declared",
                     "Flutter SDK dependency declared in pubspec.yaml".to_owned());
             }
         }
+        break;
     }
     for technology in technologies.values_mut() {
+        if cancel.load(Ordering::Relaxed) { return None; }
         technology.evidence.sort();
     }
-    let technologies = technologies.into_values().collect();
-    (dependencies, technologies)
+    Some((dependencies, technologies.into_values().collect()))
 }
 
-fn record_configured_technologies(files: &[FileEntry], technologies: &mut BTreeMap<String, TechnologyInfo>) {
+fn record_configured_technologies(
+    files: &[FileEntry],
+    technologies: &mut BTreeMap<String, TechnologyInfo>,
+    cancel: &AtomicBool,
+) -> bool {
     for file in files {
+        if cancel.load(Ordering::Relaxed) { return false; }
         let Some(name) = file.path.file_name().and_then(|name| name.to_str()) else { continue; };
         let lower = name.to_ascii_lowercase();
         let configured = match lower.as_str() {
@@ -1592,6 +1631,7 @@ fn record_configured_technologies(files: &[FileEntry], technologies: &mut BTreeM
                 format!("Configuration file: {name}"));
         }
     }
+    true
 }
 
 fn record_technology(
@@ -1911,37 +1951,119 @@ fn parse_pub_dependencies(contents: &str, output: &mut Vec<DependencyInfo>) {
 }
 
 
-fn analyse_project_files(files: &[FileEntry]) -> (Vec<LanguageStat>, Vec<FileCodeStat>) {
+fn analyse_project_files<F>(
+    files: &[FileEntry],
+    cancel: &AtomicBool,
+    mut report_progress: F,
+) -> Option<(Vec<LanguageStat>, Vec<FileCodeStat>)>
+where
+    F: FnMut(usize, usize),
+{
     let analysis_files: Vec<&FileEntry> = files.iter()
         .filter(|file| file.analysis_eligible)
         .collect();
-    if analysis_files.is_empty() { return (Vec::new(), Vec::new()); }
-    let paths: Vec<PathBuf> = analysis_files.iter().map(|file| file.path.clone()).collect();
-    let file_sizes: HashMap<PathBuf, u64> = analysis_files.iter()
+    if analysis_files.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+
+    let total_files = analysis_files.len();
+    let mut language_totals = BTreeMap::<String, LanguageStat>::new();
+    let mut per_file = BTreeMap::<PathBuf, FileCodeStat>::new();
+    let mut batch = Vec::<&FileEntry>::with_capacity(ANALYSIS_BATCH_MAX_FILES);
+    let mut batch_bytes = 0u64;
+    let mut processed = 0usize;
+
+    for file in analysis_files {
+        if cancel.load(Ordering::Relaxed) { return None; }
+        let would_exceed_bytes = !batch.is_empty()
+            && batch_bytes.saturating_add(file.size) > ANALYSIS_BATCH_MAX_BYTES;
+        if !batch.is_empty() && (batch.len() >= ANALYSIS_BATCH_MAX_FILES || would_exceed_bytes) {
+            if !analyse_file_batch(&batch, cancel, &mut language_totals, &mut per_file) {
+                return None;
+            }
+            processed = processed.saturating_add(batch.len());
+            report_progress(processed, total_files);
+            if cancel.load(Ordering::Relaxed) { return None; }
+            batch.clear();
+            batch_bytes = 0;
+        }
+        batch_bytes = batch_bytes.saturating_add(file.size);
+        batch.push(file);
+    }
+
+    if !batch.is_empty() {
+        if !analyse_file_batch(&batch, cancel, &mut language_totals, &mut per_file) {
+            return None;
+        }
+        processed = processed.saturating_add(batch.len());
+        report_progress(processed, total_files);
+        if cancel.load(Ordering::Relaxed) { return None; }
+    }
+
+    let mut result: Vec<LanguageStat> = language_totals.into_values().collect();
+    result.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.name.cmp(&b.name)));
+
+    let mut largest_files: Vec<FileCodeStat> = per_file.into_values().collect();
+    largest_files.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.path.cmp(&b.path)));
+    largest_files.truncate(MAX_LARGEST_FILES_PER_PROJECT);
+
+    Some((result, largest_files))
+}
+
+fn analyse_file_batch(
+    batch: &[&FileEntry],
+    cancel: &AtomicBool,
+    language_totals: &mut BTreeMap<String, LanguageStat>,
+    per_file: &mut BTreeMap<PathBuf, FileCodeStat>,
+) -> bool {
+    if cancel.load(Ordering::Relaxed) { return false; }
+    let paths: Vec<PathBuf> = batch.iter().map(|file| file.path.clone()).collect();
+    let file_sizes: HashMap<PathBuf, u64> = batch.iter()
         .map(|file| (file.path.clone(), file.size))
         .collect();
+
     let mut languages = Languages::new();
     languages.get_statistics(&paths, &[], &Config::default());
+    if cancel.load(Ordering::Relaxed) { return false; }
 
-    let mut result = Vec::new();
-    let mut per_file = BTreeMap::<PathBuf, FileCodeStat>::new();
     for (language_type, language) in languages.iter() {
+        if cancel.load(Ordering::Relaxed) { return false; }
         let name = format!("{language_type:?}");
         let summarised = language.summarise();
         let bytes = language.reports.iter()
             .map(|report| file_sizes.get(&report.name).copied().unwrap_or(0))
-            .sum();
+            .fold(0u64, u64::saturating_add);
 
-        // Preserve file-level Tokei reports. `summarise()` includes embedded
-        // language blobs, so a mixed HTML/CSS/JS file still receives one useful
-        // physical-file ranking rather than several duplicated rows.
-        if is_primary_language(&name) {
+        let stat = LanguageStat {
+            name: name.clone(),
+            files: language.reports.len(),
+            code_lines: summarised.code,
+            comment_lines: summarised.comments,
+            blank_lines: summarised.blanks,
+            bytes,
+            projects_using: 0,
+            projects_dominant: 0,
+        };
+        if stat.files > 0 || stat.code_lines > 0 {
+            let total = language_totals.entry(name.clone()).or_insert_with(|| LanguageStat {
+                name,
+                ..LanguageStat::default()
+            });
+            total.files = total.files.saturating_add(stat.files);
+            total.code_lines = total.code_lines.saturating_add(stat.code_lines);
+            total.comment_lines = total.comment_lines.saturating_add(stat.comment_lines);
+            total.blank_lines = total.blank_lines.saturating_add(stat.blank_lines);
+            total.bytes = total.bytes.saturating_add(stat.bytes);
+        }
+
+        if is_primary_language(&format!("{language_type:?}")) {
             for report in &language.reports {
+                if cancel.load(Ordering::Relaxed) { return false; }
                 let file_stats = report.stats.summarise();
                 if file_stats.code == 0 { continue; }
                 let file_stat = FileCodeStat {
                     path: report.name.clone(),
-                    language: name.clone(),
+                    language: format!("{language_type:?}"),
                     code_lines: file_stats.code,
                     total_lines: file_stats.code + file_stats.comments + file_stats.blanks,
                     bytes: file_sizes.get(&report.name).copied().unwrap_or(0),
@@ -1954,28 +2076,8 @@ fn analyse_project_files(files: &[FileEntry]) -> (Vec<LanguageStat>, Vec<FileCod
                 }
             }
         }
-
-        let stat = LanguageStat {
-            name,
-            files: language.reports.len(),
-            code_lines: summarised.code,
-            comment_lines: summarised.comments,
-            blank_lines: summarised.blanks,
-            bytes,
-            projects_using: 0,
-            projects_dominant: 0,
-        };
-        if stat.files > 0 || stat.code_lines > 0 {
-            result.push(stat);
-        }
     }
-    result.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.name.cmp(&b.name)));
-
-    let mut largest_files: Vec<FileCodeStat> = per_file.into_values().collect();
-    largest_files.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.path.cmp(&b.path)));
-    largest_files.truncate(MAX_LARGEST_FILES_PER_PROJECT);
-
-    (result, largest_files)
+    true
 }
 
 fn aggregate_languages(projects: &[ProjectInfo]) -> Vec<LanguageStat> {
@@ -2107,6 +2209,63 @@ mod tests {
         let changed_timestamp = FileEntry { modified_nanos: Some(100_000_000_124), ..file };
         let fourth = fingerprint_files(&[changed_timestamp], &["Cargo manifest".to_owned()]);
         assert_ne!(first, fourth);
+    }
+
+    #[test]
+    fn project_analysis_cancels_between_bounded_batches() {
+        let workspace = TestWorkspace::new();
+        let mut files = Vec::new();
+        for index in 0..=ANALYSIS_BATCH_MAX_FILES {
+            let relative = format!("src/module_{index:03}.rs");
+            let size = workspace.write(&relative, "pub fn value() { 42; }\n");
+            files.push(FileEntry {
+                path: workspace.path().join(relative),
+                size,
+                modified_unix: None,
+                modified_nanos: None,
+                analysis_eligible: true,
+            });
+        }
+
+        let cancel = AtomicBool::new(false);
+        let mut progress = Vec::new();
+        let result = analyse_project_files(&files, &cancel, |processed, total| {
+            progress.push((processed, total));
+            cancel.store(true, Ordering::Relaxed);
+        });
+
+        assert!(result.is_none(), "analysis must stop after cancellation is requested");
+        assert_eq!(progress, vec![(ANALYSIS_BATCH_MAX_FILES, ANALYSIS_BATCH_MAX_FILES + 1)]);
+    }
+
+    #[test]
+    fn project_analysis_batches_preserve_totals_and_largest_file_limit() {
+        let workspace = TestWorkspace::new();
+        let mut files = Vec::new();
+        for index in 0..=ANALYSIS_BATCH_MAX_FILES {
+            let relative = format!("src/module_{index:03}.rs");
+            let size = workspace.write(&relative, "pub fn value() { 42; }\n");
+            files.push(FileEntry {
+                path: workspace.path().join(relative),
+                size,
+                modified_unix: None,
+                modified_nanos: None,
+                analysis_eligible: true,
+            });
+        }
+
+        let cancel = AtomicBool::new(false);
+        let mut progress = Vec::new();
+        let (languages, largest_files) = analyse_project_files(&files, &cancel, |processed, total| {
+            progress.push((processed, total));
+        }).expect("analysis should finish when it is not cancelled");
+        let rust = languages.iter().find(|language| language.name == "Rust")
+            .expect("Rust statistics should be present");
+
+        assert_eq!(rust.files, ANALYSIS_BATCH_MAX_FILES + 1);
+        assert_eq!(rust.code_lines, ANALYSIS_BATCH_MAX_FILES + 1);
+        assert_eq!(largest_files.len(), MAX_LARGEST_FILES_PER_PROJECT);
+        assert_eq!(progress.last().copied(), Some((ANALYSIS_BATCH_MAX_FILES + 1, ANALYSIS_BATCH_MAX_FILES + 1)));
     }
 
     #[test]
@@ -2762,6 +2921,26 @@ dev_dependencies:
         assert!(python.discovery_reasons.iter().any(|reason| reason.contains("main.py")));
         assert!(rust.discovery_reasons.iter().any(|reason| reason.contains("main.rs")));
         assert_eq!(snapshot.projects.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_project_names_have_stable_path_order() {
+        let workspace = TestWorkspace::new();
+        for relative in ["zeta/Sample", "alpha/Sample", "middle/Sample"] {
+            workspace.write(
+                &format!("{relative}/Cargo.toml"),
+                "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+            );
+            workspace.write(&format!("{relative}/src/lib.rs"), "pub fn value() {}\n");
+        }
+
+        let first = scan_test_workspace(workspace.path(), None);
+        let second = scan_test_workspace(workspace.path(), Some(first.clone()));
+        let first_paths: Vec<PathBuf> = first.projects.iter().map(|project| project.path.clone()).collect();
+        let second_paths: Vec<PathBuf> = second.projects.iter().map(|project| project.path.clone()).collect();
+
+        assert_eq!(first_paths, second_paths, "catalogue order should not depend on HashMap iteration");
+        assert!(first_paths.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 
     #[test]
