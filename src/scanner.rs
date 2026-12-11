@@ -277,7 +277,7 @@ pub fn scan_roots(
             return Err("Scan cancelled by user.".to_owned());
         }
 
-        let discovery_started = Instant::now();
+        let grouping_started = Instant::now();
         let files = collected_files.lock()
             .map(|mut files| std::mem::take(&mut *files))
             .unwrap_or_default();
@@ -348,7 +348,7 @@ pub fn scan_roots(
             })
             .collect();
         snapshot.project_grouping_duration_ms = snapshot.project_grouping_duration_ms.saturating_add(
-            discovery_started.elapsed().as_millis().min(u64::MAX as u128) as u64
+            grouping_started.elapsed().as_millis().min(u64::MAX as u128) as u64
         );
         let candidate_count = candidate_items.len();
         let completed_projects = AtomicUsize::new(0);
