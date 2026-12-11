@@ -1031,6 +1031,7 @@ mod tests {
             ));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect("create test workspace");
+            let path = path.canonicalize().expect("canonicalize test workspace");
             Self { path }
         }
 
