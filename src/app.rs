@@ -475,7 +475,7 @@ impl ProjectAtlasApp {
                 detail_row(ui, "Total scan duration", &format!("{:.1}s", snapshot.scan_duration_ms as f64 / 1000.0));
                 if snapshot.diagnostics_version >= 1 {
                     detail_row(ui, "Directory traversal", &format!("{:.1}s", snapshot.traversal_duration_ms as f64 / 1000.0));
-                    detail_row(ui, "Project discovery", &format!("{:.1}s", snapshot.project_discovery_duration_ms as f64 / 1000.0));
+                    detail_row(ui, "Project grouping", &format!("{:.1}s", snapshot.project_grouping_duration_ms as f64 / 1000.0));
                     detail_row(ui, "Project analysis + cache", &format!("{:.1}s", snapshot.analysis_duration_ms as f64 / 1000.0));
                 } else {
                     detail_row(ui, "Phase timings", "Run a scan to collect diagnostics");
