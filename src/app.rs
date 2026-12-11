@@ -461,7 +461,7 @@ impl ProjectAtlasApp {
                     );
                 } else {
                     detail_row(ui, "Extension-filtered files", &format_number(snapshot.prefiltered_files as u64));
-                    detail_row(ui, "Oversized source files", &format_number(snapshot.oversized_files as u64));
+                    detail_row(ui, "Oversized analysis inputs", &format_number(snapshot.oversized_files as u64));
                 }
                 detail_row(ui, "Scan warnings", &snapshot.errors.len().to_string());
                 detail_row(ui, "Scan duration", &format!("{:.1}s", snapshot.scan_duration_ms as f64 / 1000.0));
