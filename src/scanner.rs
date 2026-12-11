@@ -29,6 +29,18 @@ struct FileEntry {
 #[derive(Debug, Clone, Default)]
 struct ProjectCandidate {
     markers: BTreeSet<String>,
+    discovery_reasons: BTreeSet<String>,
+    is_workspace: bool,
+    workspace_root: Option<PathBuf>,
+    workspace_members: BTreeSet<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceDeclaration {
+    root: PathBuf,
+    ecosystem: &'static str,
+    members: Vec<String>,
+    excludes: Vec<String>,
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -55,7 +67,7 @@ const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
 const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
-const SNAPSHOT_SCHEMA_VERSION: u32 = 6;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 7;
 
 pub fn scan_roots(
     roots: Vec<PathBuf>,
@@ -190,10 +202,11 @@ pub fn scan_roots(
                 }
 
                 let path = entry.path();
+                let static_web_entry = path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("index.html"))
+                    && looks_like_static_web_project(path, root);
                 let marker = marker_for_file(path).or_else(|| {
-                    if path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("index.html"))
-                        && looks_like_static_web_project(path, root)
-                    {
+                    if static_web_entry {
                         Some("HTML entry point".to_owned())
                     } else {
                         None
@@ -260,7 +273,15 @@ pub fn scan_roots(
                 if let Some(marker_name) = marker {
                     if let Some(parent) = file_path.parent() {
                         if let Ok(mut map) = candidates.lock() {
-                            map.entry(parent.to_path_buf()).or_default().markers.insert(marker_name);
+                            let candidate = map.entry(parent.to_path_buf()).or_default();
+                            candidate.markers.insert(marker_name.clone());
+                            let file_name = file_path.file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("project marker");
+                            candidate.discovery_reasons.insert(format!("Manifest or project marker: {file_name}"));
+                            if static_web_entry {
+                                candidate.discovery_reasons.insert("Heuristic evidence: index.html with companion web assets".to_owned());
+                            }
                         }
                     }
                 }
