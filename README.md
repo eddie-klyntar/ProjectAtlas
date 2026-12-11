@@ -35,9 +35,9 @@ Themes and Styles are separate settings and separate design-system layers. They 
 
 A selected theme must be usable with any selected style. Changing the theme must not silently change component geometry; changing the style must not replace the active palette. The catalogue should avoid near-duplicates that amount to a small accent-colour or corner-radius adjustment.
 
-### Initial planned catalogue: 50 independent presets
+### Initial planned catalogue: 35 independent presets
 
-The initial 0.2.0 catalogue is planned to contain **25 Themes and 25 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
+The initial 0.2.0 catalogue is planned to contain **25 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
 
 #### Themes — 25 visual identities
 
@@ -71,7 +71,7 @@ The initial 0.2.0 catalogue is planned to contain **25 Themes and 25 Styles**. T
 
 Each theme must define a complete, accessible palette, including readable text, disabled states, selections, focus indicators, borders and semantic status colours. The visual identity must remain consistent across every page and control.
 
-#### Styles — 25 component systems
+#### Styles — 10 component systems
 
 | Style | Structural direction |
 |---|---|
@@ -85,21 +85,6 @@ Each theme must define a complete, accessible palette, including readable text, 
 | **Technical Blueprint** | Measured outlines, grid-aware framing, precise dividers and technical annotation areas that make component boundaries explicit. |
 | **Instrument Deck** | Segmented control bays, inset readout areas, dedicated status strips and meter-like housings for data-oriented components. |
 | **Classic Desktop** | Familiar desktop-software conventions, clearly framed panes, conventional control proportions and practical, predictable component geometry. |
-| **Monolithic Grid** | Strong rectangular component blocks, deliberate alignment and a visible grid rhythm without changing page navigation. |
-| **Solid Rail** | Opaque utility strips, clearly grouped controls and firm panel boundaries; no blur, translucency or floating glass effects. |
-| **Dense Matrix** | Compact row construction, aligned data columns, crisp cell boundaries and efficient use of vertical space. |
-| **Console Workspace** | Command-oriented control groups, compact action rows and terminal-inspired status treatments. |
-| **Data Ledger** | Ruled content sections, aligned numeric values, consistent row spacing and practical tabular framing. |
-| **Outline Frame** | Minimal surface fills, deliberate outlines and nested borders that make component boundaries easy to scan. |
-| **Pill Control** | Rounded segmented controls, capsule-like action elements and consistent pill geometry for compact interactive components. |
-| **Layered Stack** | Distinct, fully opaque surface layers with restrained elevation and clear separation between nested content groups. |
-| **Docked Utility** | Dock-like control groupings, anchored action areas and compact, clearly separated utility components. |
-| **Mono Console** | Monochrome component treatment, terminal-like status labels and restrained linework with no decorative colour dependence. |
-| **High-Density Table** | Table-first component construction, compact cells, aligned figures and precise separators for data-heavy surfaces. |
-| **Tactile Controls** | Strong control outlines, distinct pressed and hover treatments, and clearly visible interaction feedback. |
-| **Minimal Linework** | Light surface treatment, fine dividers, understated framing and generous reliance on spacing rather than boxed cards. |
-| **Rounded Classic** | Familiar desktop component proportions, moderate corner radii and balanced, approachable control framing. |
-| **Blueprint Frame** | Technical annotation bands, measured outlines, consistent alignment marks and precise component framing. |
 
 Styles must define coherent rules for buttons, inputs, cards, panels, tabs, tables, menus, tooltips, badges, dialogs, navigation items and data containers. Each style should be recognisable from its component construction even before a theme's colours are considered.
 
@@ -115,7 +100,7 @@ At this stage, the existing sidebar, navigation, page composition, dashboard str
 
 #### Phase 2 — Style system
 
-Introduce the 25 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
+Introduce the 10 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
 
 The selected style must combine with every theme. The existing macro-layout and page hierarchy remain intact; this phase changes how existing components are constructed, not where the application's major sections live.
 
@@ -155,13 +140,13 @@ The dashboard must become more informative and visually compelling, not merely m
 - Phases 1–4 preserve the existing macro-layout, sidebar and information architecture while progressively replacing the visual design system.
 - Phase 5 is the point at which the sidebar, dashboard, page composition and information hierarchy are structurally redesigned.
 - Themes and Styles remain independent, separately selectable settings. Every theme/style combination must be coherent and usable.
-- All 50 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
+- All 35 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
 - The welcome experience is part of the 0.2.0 introduction and must be visually polished, informative and replayable.
 - Each phase should be implemented and validated as a distinct milestone before progressing to the next. The full overhaul should not be forced into one unreviewable change.
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the 0.2.0 direction and initial 50-preset catalogue. The 25-theme system is introduced in `0.2.0-beta.1`; the 25 styles, typography, iconography, welcome experience and structural redesign remain subsequent milestones.
+**Roadmap status:** This section records the 0.2.0 direction and initial 35-preset catalogue. The 25-theme system is introduced in `0.2.0-beta.1`; the 10 styles, typography, iconography, welcome experience and structural redesign remain subsequent milestones.
 
 ---
 
