@@ -123,7 +123,7 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.3.1 continues the first functional foundation, not a full static-analysis suite.
+0.1.3.4 continues the functional foundation, not a full static-analysis suite.
 
 - Framework detection is signature-based and does not resolve every package manager's dependency graph.
 - Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
