@@ -55,7 +55,7 @@ const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
 const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
-const SNAPSHOT_SCHEMA_VERSION: u32 = 5;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 6;
 
 pub fn scan_roots(
     roots: Vec<PathBuf>,
@@ -119,7 +119,8 @@ pub fn scan_roots(
         let collected_errors = Arc::new(Mutex::new(Vec::<String>::new()));
         let visited_entries = Arc::new(AtomicUsize::new(0));
         let selected_files = Arc::new(AtomicUsize::new(0));
-        let excluded_files = Arc::new(AtomicUsize::new(0));
+        let prefiltered_files = Arc::new(AtomicUsize::new(0));
+        let oversized_files = Arc::new(AtomicUsize::new(0));
 
         let mut walker_builder = WalkBuilder::new(root);
         walker_builder
@@ -140,7 +141,8 @@ pub fn scan_roots(
         let errors_shared = Arc::clone(&collected_errors);
         let visited_shared = Arc::clone(&visited_entries);
         let selected_shared = Arc::clone(&selected_files);
-        let excluded_shared = Arc::clone(&excluded_files);
+        let prefiltered_shared = Arc::clone(&prefiltered_files);
+        let oversized_shared = Arc::clone(&oversized_files);
         let cancel_shared = Arc::clone(&cancel);
         let progress_sender = tx.clone();
         let root_for_progress = root_label.clone();
@@ -151,7 +153,8 @@ pub fn scan_roots(
             let errors = Arc::clone(&errors_shared);
             let visited = Arc::clone(&visited_shared);
             let selected = Arc::clone(&selected_shared);
-            let excluded = Arc::clone(&excluded_shared);
+            let prefiltered = Arc::clone(&prefiltered_shared);
+            let oversized = Arc::clone(&oversized_shared);
             let cancel = Arc::clone(&cancel_shared);
             let sender = progress_sender.clone();
             let label = root_for_progress.clone();
@@ -201,7 +204,7 @@ pub fn scan_roots(
                 // deliberately not read or counted as source.
                 let metadata_only_manifest = is_metadata_only_manifest(path);
                 if is_pre_analysis_excluded(path) && !metadata_only_manifest {
-                    excluded.fetch_add(1, Ordering::Relaxed);
+                    prefiltered.fetch_add(1, Ordering::Relaxed);
                     return WalkState::Continue;
                 }
 
@@ -225,7 +228,7 @@ pub fn scan_roots(
                     && language_file
                     && size <= MAX_ANALYSED_FILE_BYTES;
                 if language_file && size > MAX_ANALYSED_FILE_BYTES {
-                    excluded.fetch_add(1, Ordering::Relaxed);
+                    oversized.fetch_add(1, Ordering::Relaxed);
                     // A large ordinary source file cannot contribute to project
                     // analysis. Keep an oversized recognised manifest as a
                     // filename-only project marker, but do not create a loose
@@ -279,7 +282,13 @@ pub fn scan_roots(
             .unwrap_or_default();
         snapshot.errors.extend(errors.into_iter().map(|error| format!("{}: {error}", root.display())));
         snapshot.entries_visited = snapshot.entries_visited.saturating_add(visited_entries.load(Ordering::Relaxed));
-        snapshot.excluded_files = snapshot.excluded_files.saturating_add(excluded_files.load(Ordering::Relaxed));
+        let root_prefiltered = prefiltered_files.load(Ordering::Relaxed);
+        let root_oversized = oversized_files.load(Ordering::Relaxed);
+        snapshot.prefiltered_files = snapshot.prefiltered_files.saturating_add(root_prefiltered);
+        snapshot.oversized_files = snapshot.oversized_files.saturating_add(root_oversized);
+        snapshot.excluded_files = snapshot.excluded_files
+            .saturating_add(root_prefiltered)
+            .saturating_add(root_oversized);
 
         let mut grouped = HashMap::<PathBuf, Vec<FileEntry>>::new();
         let mut loose_files = Vec::<FileEntry>::new();
@@ -436,9 +445,6 @@ pub fn scan_roots(
 
         snapshot.cache_hits = snapshot.cache_hits.saturating_add(reused_projects.load(Ordering::Relaxed));
         for project in projects_for_root {
-            snapshot.total_files = snapshot.total_files.saturating_add(project.files);
-            snapshot.total_bytes = snapshot.total_bytes.saturating_add(project.total_bytes);
-            snapshot.total_code_lines = snapshot.total_code_lines.saturating_add(project.code_lines);
             if let Some(repository_root) = &project.git_root {
                 unique_git_roots.insert(repository_root.clone());
             }
@@ -455,15 +461,29 @@ pub fn scan_roots(
 
     snapshot.repositories = unique_git_roots.len();
     snapshot.projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    // Derive workspace totals from the final project catalogue. This keeps the
+    // overview and exported snapshot consistent with the projects actually stored.
+    snapshot.total_files = snapshot.projects.iter()
+        .map(|project| project.files)
+        .fold(0usize, usize::saturating_add);
+    snapshot.total_bytes = snapshot.projects.iter()
+        .map(|project| project.total_bytes)
+        .fold(0u64, u64::saturating_add);
+    snapshot.total_code_lines = snapshot.projects.iter()
+        .map(|project| project.code_lines)
+        .fold(0usize, usize::saturating_add);
+
     snapshot.languages = aggregate_languages(&snapshot.projects);
     snapshot.framework_counts = aggregate_frameworks(&snapshot.projects);
     snapshot.scan_duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     let _ = tx.send(ScanEvent::Progress(format!(
-        "Scan finished in {:.1}s · {} projects · {} unchanged projects reused · {} files pre-filtered · {} CPU workers",
+        "Scan finished in {:.1}s · {} projects · {} unchanged projects reused · {} extension-filtered · {} oversized source files skipped · {} CPU workers",
         snapshot.scan_duration_ms as f64 / 1000.0,
         snapshot.projects.len(),
         snapshot.cache_hits,
-        snapshot.excluded_files,
+        snapshot.prefiltered_files,
+        snapshot.oversized_files,
         snapshot.worker_threads
     )));
     Ok(snapshot)
@@ -873,23 +893,27 @@ mod tests {
     fn pre_analysis_filter_keeps_source_web_config_and_markdown_files() {
         for path in [
             "main.py", "main.rs", "server.go", "script.PS1", "frontend.css", "frontend.ts",
-            "index.html", "manifest.json", "config.yaml", "README.md", "Makefile",
-            "CMakeLists.txt",
+            "component.tsx", "index.html", "manifest.json", "config.yaml", "settings.toml",
+            "README.md", "Makefile", "CMakeLists.txt",
         ] {
             let path = Path::new(path);
             assert!(!is_pre_analysis_excluded(path), "unexpected exclusion: {}", path.display());
             assert!(is_tokei_extension_or_name(path), "expected Tokei input: {}", path.display());
         }
-        assert!(!is_pre_analysis_excluded(Path::new("frontend.mts")));
-        assert!(!is_pre_analysis_excluded(Path::new("frontend.cts")));
+        for path in ["frontend.mts", "frontend.cts", "component.TSX", "page.HTML",
+            "theme.CSS", "data.JSON", "config.YAML", "project.TOML", "guide.MD"] {
+            assert!(!is_pre_analysis_excluded(Path::new(path)), "unexpected exclusion: {path}");
+            assert!(is_tokei_extension_or_name(Path::new(path)), "expected Tokei input: {path}");
+        }
     }
 
     #[test]
     fn pre_analysis_filter_rejects_subtitles_media_documents_and_generic_text() {
         for path in [
-            "btitles.srt", "captions.vtt", "subtitles.ass", "movie.mp4", "clip.mkv",
-            "song.mp3", "recording.wav", "photo.png", "cover.webp", "scan.pdf",
-            "book.docx", "archive.7z", "font.woff2", "notes.txt", "debug.log", "export.csv",
+            "captions.srt", "captions.vtt", "subtitles.ass", "subtitles.ssa", "captions.sub",
+            "movie.mp4", "clip.mkv", "song.mp3", "recording.wav", "photo.png", "cover.webp",
+            "scan.pdf", "book.docx", "archive.zip", "archive.7z", "font.woff2", "notes.txt",
+            "debug.log", "export.csv", "tabular.tsv",
         ] {
             let path = Path::new(path);
             assert!(is_pre_analysis_excluded(path), "expected exclusion: {}", path.display());
@@ -991,4 +1015,179 @@ mod tests {
         let markers = vec!["Go module".to_owned(), "Wails configuration".to_owned()];
         assert_eq!(project_kind(&markers), "Wails desktop application");
     }
+
+    struct TestWorkspace {
+        path: PathBuf,
+    }
+
+    impl TestWorkspace {
+        fn new() -> Self {
+            static NEXT_ID: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "projectatlas-stabilisation-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create test workspace");
+            Self { path }
+        }
+
+        fn write(&self, relative: &str, contents: &str) -> u64 {
+            let path = self.path.join(relative);
+            fs::create_dir_all(path.parent().expect("test file parent"))
+                .expect("create test file parent");
+            fs::write(&path, contents).expect("write test file");
+            fs::metadata(path).expect("read test file metadata").len()
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestWorkspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn scan_test_workspace(root: &Path, previous: Option<ScanSnapshot>) -> ScanSnapshot {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        scan_roots(
+            vec![root.to_path_buf()],
+            previous,
+            &tx,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("test scan should complete")
+    }
+
+    #[test]
+    fn real_scan_separates_filtered_and_oversized_files_and_keeps_totals_consistent() {
+        let workspace = TestWorkspace::new();
+        let app = workspace.path().join("app");
+
+        let accepted = [
+            ("app/Cargo.toml", "[package]\nname = \"filter-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            ("app/src/main.rs", "fn main() { println!(\"hello\"); }\n"),
+            ("app/frontend.ts", "export const answer: number = 42;\n"),
+            ("app/component.tsx", "export const Card = () => <div>Card</div>;\n"),
+            ("app/index.html", "<!doctype html><html><body><h1>Hello</h1></body></html>\n"),
+            ("app/style.css", "body { color: navy; }\n"),
+            ("app/data.json", "{\"enabled\": true}\n"),
+            ("app/config.yaml", "enabled: true\n"),
+            ("app/settings.toml", "enabled = true\n"),
+            ("app/README.md", "# Fixture project\n"),
+        ];
+        let expected_bytes = accepted.iter()
+            .map(|(path, contents)| {
+                let full_path = workspace.path().join(path);
+                fs::create_dir_all(full_path.parent().unwrap()).unwrap();
+                fs::write(&full_path, contents).unwrap();
+                contents.as_bytes().len() as u64
+            })
+            .fold(0u64, u64::saturating_add);
+
+        let filtered = [
+            "captions.srt", "captions.vtt", "subtitles.ass", "subtitles.ssa",
+            "movie.mp4", "audio.mp3", "cover.png", "manual.pdf", "spec.docx",
+            "archive.zip", "font.woff2", "notes.txt", "trace.log", "export.csv",
+        ];
+        for relative in filtered {
+            workspace.write(&format!("app/{relative}"), "this must never reach Tokei\n");
+        }
+
+        let oversized_path = app.join("oversized.rs");
+        fs::create_dir_all(oversized_path.parent().unwrap()).unwrap();
+        let oversized = fs::File::create(&oversized_path).unwrap();
+        oversized.set_len(MAX_ANALYSED_FILE_BYTES + 1).unwrap();
+
+        let first = scan_test_workspace(workspace.path(), None);
+        let project = first.projects.iter()
+            .find(|project| project.path == app)
+            .expect("manifest-backed project should be discovered");
+
+        assert_eq!(first.projects.len(), 1);
+        assert_eq!(project.files, accepted.len());
+        assert_eq!(project.total_bytes, expected_bytes);
+        assert_eq!(first.total_files, accepted.len());
+        assert_eq!(first.total_bytes, expected_bytes);
+        assert_eq!(first.prefiltered_files, filtered.len());
+        assert_eq!(first.oversized_files, 1);
+        assert_eq!(first.excluded_files, filtered.len() + 1);
+        assert_eq!(
+            project.code_lines,
+            project.languages.iter()
+                .filter(|language| is_primary_language(&language.name))
+                .map(|language| language.code_lines)
+                .fold(0usize, usize::saturating_add)
+        );
+        assert_eq!(first.total_code_lines, project.code_lines);
+        assert!(project.largest_files.iter().all(|file| {
+            !filtered.iter().any(|name| file.path.ends_with(name))
+                && file.path.file_name().is_some_and(|name| name != "oversized.rs")
+        }));
+
+        // An unchanged second scan must produce the same user-visible totals while
+        // reusing the cached project analysis.
+        let second = scan_test_workspace(workspace.path(), Some(first.clone()));
+        assert_eq!(second.cache_hits, 1);
+        assert_eq!(second.projects.len(), first.projects.len());
+        assert_eq!(second.total_files, first.total_files);
+        assert_eq!(second.total_bytes, first.total_bytes);
+        assert_eq!(second.total_code_lines, first.total_code_lines);
+        assert_eq!(second.prefiltered_files, first.prefiltered_files);
+        assert_eq!(second.oversized_files, first.oversized_files);
+        assert_eq!(second.projects[0].files, first.projects[0].files);
+        assert_eq!(second.projects[0].total_bytes, first.projects[0].total_bytes);
+    }
+
+    #[test]
+    fn nested_project_files_are_owned_by_the_nearest_project_root() {
+        let workspace = TestWorkspace::new();
+        workspace.write(
+            "apps/desktop/Cargo.toml",
+            "[package]\nname = \"desktop-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        workspace.write("apps/desktop/src/main.rs", "fn main() {}\n");
+        workspace.write("apps/desktop/tools/web/package.json", "{\"name\":\"web-fixture\"}\n");
+        workspace.write("apps/desktop/tools/web/src/main.ts", "export const value = 1;\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        let desktop_path = workspace.path().join("apps/desktop");
+        let web_path = desktop_path.join("tools/web");
+        let desktop = snapshot.projects.iter()
+            .find(|project| project.path == desktop_path)
+            .expect("outer project should be discovered");
+        let web = snapshot.projects.iter()
+            .find(|project| project.path == web_path)
+            .expect("nested project should be discovered");
+
+        assert_eq!(snapshot.projects.len(), 2);
+        assert_eq!(desktop.files, 2, "outer project must not absorb nested files");
+        assert_eq!(web.files, 2, "nested project must own its files");
+        assert_eq!(snapshot.total_files, 4);
+    }
+
+    #[test]
+    fn loose_source_files_form_one_root_collection_without_a_manifest() {
+        let workspace = TestWorkspace::new();
+        workspace.write("scripts/build.py", "print('build')\n");
+        workspace.write("scripts/cleanup.rs", "fn main() {}\n");
+        workspace.write("docs/README.md", "# Notes\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        let collection = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path())
+            .expect("loose source collection should use the scan root");
+
+        assert_eq!(snapshot.projects.len(), 1);
+        assert!(collection.is_collection);
+        assert!(collection.markers.iter().any(|marker| marker == "Loose source files"));
+        assert_eq!(collection.files, 3);
+        assert_eq!(snapshot.total_files, 3);
+    }
+
 }
