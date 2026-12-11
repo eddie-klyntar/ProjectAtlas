@@ -26,6 +26,46 @@ struct FileEntry {
     analysis_eligible: bool,
 }
 
+// Buffer traversal results per walker worker so concurrent directory workers do not
+// contend on the shared file inventory for every discovered source/manifest file.
+struct FileEntryBatchCollector {
+    shared: Arc<Mutex<Vec<FileEntry>>>,
+    pending: Vec<FileEntry>,
+}
+
+impl FileEntryBatchCollector {
+    fn new(shared: Arc<Mutex<Vec<FileEntry>>>) -> Self {
+        Self {
+            shared,
+            pending: Vec::with_capacity(FILE_COLLECTION_BATCH_SIZE),
+        }
+    }
+
+    fn push(&mut self, file: FileEntry) {
+        self.pending.push(file);
+        if self.pending.len() >= FILE_COLLECTION_BATCH_SIZE {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut collected = self.shared.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        collected.append(&mut self.pending);
+    }
+}
+
+impl Drop for FileEntryBatchCollector {
+    fn drop(&mut self) {
+        // Also flush the final partial batch when a walker worker exits, including
+        // when it stops early because the user cancelled the scan.
+        self.flush();
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct ProjectCandidate {
     markers: BTreeSet<String>,
@@ -68,6 +108,8 @@ const MAX_ANALYSED_FILE_BYTES: u64 = 8 * 1024 * 1024;
 // single enormous project cannot monopolise analysis or delay cancellation.
 const ANALYSIS_BATCH_MAX_FILES: usize = 128;
 const ANALYSIS_BATCH_MAX_BYTES: u64 = 32 * 1024 * 1024;
+// Reduce shared inventory locking during parallel traversal.
+const FILE_COLLECTION_BATCH_SIZE: usize = 256;
 const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
@@ -167,7 +209,7 @@ pub fn scan_roots(
         let root_for_progress = root_label.clone();
 
         walker_builder.build_parallel().run(|| {
-            let files = Arc::clone(&files_shared);
+            let mut files = FileEntryBatchCollector::new(Arc::clone(&files_shared));
             let candidates = Arc::clone(&candidates_shared);
             let errors = Arc::clone(&errors_shared);
             let visited = Arc::clone(&visited_shared);
@@ -266,15 +308,13 @@ pub fn scan_roots(
                 // timestamps are finer than whole seconds, and two edits can occur
                 // within the same second.
                 let modified_nanos = modified_time.map(|duration| duration.as_nanos());
-                if let Ok(mut list) = files.lock() {
-                    list.push(FileEntry {
-                        path: file_path.clone(),
-                        size,
-                        modified_unix,
-                        modified_nanos,
-                        analysis_eligible,
-                    });
-                }
+                files.push(FileEntry {
+                    path: file_path.clone(),
+                    size,
+                    modified_unix,
+                    modified_nanos,
+                    analysis_eligible,
+                });
                 if let Some(marker_name) = marker {
                     if let Some(parent) = file_path.parent() {
                         if let Ok(mut map) = candidates.lock() {
@@ -2209,6 +2249,39 @@ mod tests {
         let changed_timestamp = FileEntry { modified_nanos: Some(100_000_000_124), ..file };
         let fourth = fingerprint_files(&[changed_timestamp], &["Cargo manifest".to_owned()]);
         assert_ne!(first, fourth);
+    }
+
+    #[test]
+    fn traversal_file_collection_flushes_full_and_final_partial_batches() {
+        let shared = Arc::new(Mutex::new(Vec::<FileEntry>::new()));
+        let total_files = FILE_COLLECTION_BATCH_SIZE + 1;
+
+        {
+            let mut collector = FileEntryBatchCollector::new(Arc::clone(&shared));
+            for index in 0..total_files {
+                collector.push(FileEntry {
+                    path: PathBuf::from(format!("src/module_{index:03}.rs")),
+                    size: 64,
+                    modified_unix: None,
+                    modified_nanos: None,
+                    analysis_eligible: true,
+                });
+            }
+
+            let collected_len = shared.lock().unwrap().len();
+            assert_eq!(collected_len, FILE_COLLECTION_BATCH_SIZE,
+                "the completed batch should be shared immediately");
+            assert_eq!(collector.pending.len(), 1,
+                "the worker should retain only its final partial batch");
+        }
+
+        let collected = shared.lock().unwrap();
+        assert_eq!(collected.len(), total_files,
+            "dropping a worker collector must flush its remaining entries");
+        let paths: BTreeSet<PathBuf> = collected.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(paths.len(), total_files, "no traversal entries should be duplicated");
+        assert!(paths.contains(&PathBuf::from("src/module_000.rs")));
+        assert!(paths.contains(&PathBuf::from(format!("src/module_{:03}.rs", total_files - 1))));
     }
 
     #[test]

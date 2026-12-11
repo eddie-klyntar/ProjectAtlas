@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.8";
+pub const APP_VERSION: &str = "0.1.9";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -69,6 +69,18 @@ pub struct ReleaseEntry {
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
     ReleaseEntry {
         version: APP_VERSION,
+        title: "PARALLEL TRAVERSAL REFINEMENT",
+        subtitle: "Lower-contention file inventory collection",
+        summary: "Improves large-folder traversal throughput by buffering file metadata per walker worker and merging entries into the shared inventory in bounded batches.",
+        changes: &[
+            "Collect discovered file metadata in worker-local batches of 256 entries instead of locking the shared inventory once per file.",
+            "Flush each worker's final partial batch when traversal ends, including early worker exit after cancellation.",
+            "Preserve the existing project grouping, file ownership, filtering, analysis and snapshot results.",
+            "Add regression coverage proving full batches and final partial batches are retained exactly once.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.8",
         title: "CANCELLABLE SCAN ENGINE",
         subtitle: "Bounded analysis and deterministic project ordering",
         summary: "Refines scan responsiveness and repeatability by analysing source files in bounded batches, checking cancellation between batches, and reporting progress within large projects.",

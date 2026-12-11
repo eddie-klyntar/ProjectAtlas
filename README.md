@@ -1,8 +1,14 @@
-# ProjectAtlas 0.1.8
+# ProjectAtlas 0.1.9
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
+
+## What is in 0.1.9
+
+- Parallel directory traversal now batches discovered file metadata in worker-local buffers of 256 entries before appending to the shared inventory, reducing shared-mutex locking on large scans.
+- Each worker flushes its final partial batch when it exits, including after cancellation, so queued file records are not lost.
+- The change preserves the existing filtering, project grouping, ownership and analysis policies; regression coverage verifies full and partial batch collection.
 
 ## What is in 0.1.8
 
