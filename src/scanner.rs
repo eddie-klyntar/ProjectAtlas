@@ -972,7 +972,7 @@ fn quoted_strings(text: &str) -> Vec<String> {
                 if !current.is_empty() { values.push(std::mem::take(&mut current)); }
                 delimiter = None;
             } else if character == '\\'
-                && characters.peek().is_some_and(|next| **next == active || **next == '\\')
+                && characters.peek().is_some_and(|next| *next == active || *next == '\\')
             {
                 current.push(characters.next().unwrap_or(character));
             } else {
