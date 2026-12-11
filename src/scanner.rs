@@ -478,7 +478,7 @@ pub fn scan_roots(
     snapshot.framework_counts = aggregate_frameworks(&snapshot.projects);
     snapshot.scan_duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     let _ = tx.send(ScanEvent::Progress(format!(
-        "Scan finished in {:.1}s · {} projects · {} unchanged projects reused · {} extension-filtered · {} oversized source files skipped · {} CPU workers",
+        "Scan finished in {:.1}s · {} projects · {} unchanged projects reused · {} extension-filtered · {} oversized analysis inputs skipped · {} CPU workers",
         snapshot.scan_duration_ms as f64 / 1000.0,
         snapshot.projects.len(),
         snapshot.cache_hits,
