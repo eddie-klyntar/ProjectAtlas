@@ -398,18 +398,9 @@ A workspace is retained as its own catalogue entry; detected member projects app
 
 - Snapshot schema increments to version 7. Existing snapshots remain readable; the first scan after upgrading rebuilds project discovery metadata once.
 - Regression fixtures cover Cargo, Node.js/pnpm, Go, .NET, Gradle and Python/uv workspaces, Rust/Node/.NET/Gradle/Python project classification, nested Godot tooling, manifestless entry points, loose-source boundaries and unique file totals.
-- Cargo package version: `0.1.11`; user-facing application version: `0.1.6`.
+- Cargo package version: `0.1.10`; user-facing application version: `0.1.6`.
 
-After merging the 0.1.6 release PR, publish the version-matched release with:
-
-```powershell
-git switch main
-git pull origin main
-git tag v0.1.6
-git push origin v0.1.6
-```
-
-The existing Windows Release workflow will test and build the tagged source, then attach the versioned EXE, source ZIP and SHA-256 checksums.
+ProjectAtlas 0.1.6 was published under the `v0.1.6` tag. The tag-triggered Windows Release workflow produced the versioned executable, source ZIP and SHA-256 checksums.
 
 ### Current discovery limitations
 
