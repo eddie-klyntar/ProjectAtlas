@@ -645,7 +645,7 @@ finally in one view.").size(27.0).strong().color(TEXT));
         sort_project_catalogue(&mut filtered, self.project_sort);
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("{} / {} PROJECTS", filtered.len(), self.snapshot.as_ref().map_or(0, |snapshot| snapshot.projects.len())).strong().color(CYAN).size(10.0));
+            ui.label(RichText::new(format!("{} / {} PROJECTS", filtered.len(), self.snapshot.as_ref().map_or(0, |snapshot| snapshot.projects.len()))).strong().color(CYAN).size(10.0));
             ui.label(RichText::new("· Search by name, path, language, framework or manifest").color(MUTED).size(9.5));
             ui.add_space(8.0);
             egui::ComboBox::from_id_salt("project-catalogue-sort")
@@ -1273,6 +1273,8 @@ pub fn configure_theme(ctx: &egui::Context) {
         style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(12.0));
         style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     });
+}
+
 #[cfg(test)]
 mod project_catalogue_tests {
     use super::*;
@@ -1324,8 +1326,5 @@ mod project_catalogue_tests {
         sort_project_catalogue(&mut projects, ProjectSort::Name);
         assert_eq!(projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Beta", "Gamma"]);
     }
-}
-
-
 }
 
