@@ -754,7 +754,13 @@ finally in one view.").size(27.0).strong().color(TEXT));
                     }
                     for (index, language) in languages.iter().take(12).enumerate() {
                         let proportion = language.code_lines as f32 / project.code_lines.max(1) as f32;
-                        language_bar(ui, language, proportion, index);
+                        bar_row(
+                            ui,
+                            &language.name,
+                            &format!("{} LOC", format_number(language.code_lines as u64)),
+                            proportion,
+                            palette(index),
+                        );
                     }
 
                     ui.add_space(8.0);
@@ -1323,6 +1329,8 @@ mod project_catalogue_tests {
         sort_project_catalogue(&mut projects, ProjectSort::RecentlyModified);
         assert_eq!(projects[0].name, "Beta");
         assert_eq!(projects[2].name, "Gamma");
+        sort_project_catalogue(&mut projects, ProjectSort::DominantLanguage);
+        assert_eq!(projects.iter().map(|p| p.dominant_language.as_deref().unwrap()).collect::<Vec<_>>(), vec!["Go", "Python", "Rust"]);
         sort_project_catalogue(&mut projects, ProjectSort::Name);
         assert_eq!(projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Beta", "Gamma"]);
     }
