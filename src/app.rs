@@ -245,7 +245,7 @@ impl ProjectAtlasApp {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);
                     ui.label(RichText::new("LOCAL-FIRST  ·  READ-ONLY").size(8.5).color(MUTED));
-                    ui.label(RichText::new("PROJECTATLAS  0.1.3.3").size(9.0).strong().color(CYAN));
+                    ui.label(RichText::new("PROJECTATLAS  0.1.3.4").size(9.0).strong().color(CYAN));
                     ui.add_space(6.0);
                     let roots = self.config.roots.iter().filter(|root| root.enabled).count();
                     let root_text = format!("{} scan root{} enabled", roots, if roots == 1 { "" } else { "s" });
@@ -453,7 +453,16 @@ impl ProjectAtlasApp {
                 detail_row(ui, "Repositories", &snapshot.repositories.to_string());
                 detail_row(ui, "Tracked roots", &snapshot.scanned_roots.len().to_string());
                 detail_row(ui, "Indexed source footprint", &format_bytes(snapshot.total_bytes));
-                detail_row(ui, "Pre-filtered files", &format_number(snapshot.excluded_files as u64));
+                if snapshot.schema_version < 6 {
+                    detail_row(
+                        ui,
+                        "Legacy excluded files",
+                        &format!("{} · rescan to split categories", format_number(snapshot.excluded_files as u64)),
+                    );
+                } else {
+                    detail_row(ui, "Extension-filtered files", &format_number(snapshot.prefiltered_files as u64));
+                    detail_row(ui, "Oversized analysis inputs", &format_number(snapshot.oversized_files as u64));
+                }
                 detail_row(ui, "Scan warnings", &snapshot.errors.len().to_string());
                 detail_row(ui, "Scan duration", &format!("{:.1}s", snapshot.scan_duration_ms as f64 / 1000.0));
                 detail_row(ui, "Directory entries visited", &snapshot.entries_visited.to_string());

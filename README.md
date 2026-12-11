@@ -1,13 +1,13 @@
-# ProjectAtlas 0.1.3.3
+# ProjectAtlas 0.1.3.4
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## What is in 0.1.3.3
+## What is in 0.1.3.4
 
 - Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
-- A visible count of files rejected by the pre-analysis filter or existing 8 MiB input limit.
+- Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
 - Scrollable page workspace with a pinned page header and status strip.
 - Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
 
@@ -93,6 +93,14 @@ The standard build command performs the release build only. It does not run `car
 .\scripts\build.ps1
 ```
 
+To run the scanner and snapshot regression suite on Windows:
+
+```powershell
+.\scripts\test.ps1
+```
+
+The test runner uses the configured GNULLVM host and import libraries, restores the previous `RUSTFLAGS` value when it exits, and runs `cargo test --locked`. It creates development-profile artifacts under `target\debug`; use the package script's `-CleanBuildArtifacts` option after testing when you want to reclaim that space.
+
 To run the optional development check as well:
 
 ```powershell
@@ -123,7 +131,7 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.3.1 continues the first functional foundation, not a full static-analysis suite.
+0.1.3.4 continues the functional foundation, not a full static-analysis suite.
 
 - Framework detection is signature-based and does not resolve every package manager's dependency graph.
 - Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
@@ -226,7 +234,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 
 Launch `target\release\project-atlas.exe`, then run **Scan Now** once. That migration scan must re-analyse the projects one time because the previous snapshot does not contain file-level LOC rankings. The previous snapshot is preserved until the new scan completes successfully.
 
-The Rust package version is `0.1.6`; the user-facing application version is `0.1.3.3`.
+The Rust package version is `0.1.7`; the user-facing application version is `0.1.3.4`.
 
 
 
@@ -242,3 +250,16 @@ The Rust package version is `0.1.6`; the user-facing application version is `0.1
 - Snapshot schema increments to version 5 so older cached project statistics are re-analysed once using the new input policy.
 
 The pre-filter is intentionally hard-coded in 0.1.3.3. User-configurable file-category rules are a later feature; this release is limited to establishing the filtering boundary and preserving current project/language detection behaviour.
+
+
+## 0.1.3.4 stabilisation and regression coverage
+
+- Snapshot schema increments to version 6. Existing schema-5 snapshots remain readable, but cached project analyses are rebuilt once so the current scan policy is applied consistently.
+- Extension/category-filtered files and oversized recognised analysis inputs are now tracked independently. The overview shows separate **Extension-filtered files** and **Oversized analysis inputs** metrics; older snapshots show their legacy combined exclusion count until the first rescan.
+- The combined `excluded_files` field remains in the snapshot as a compatibility total, equal to the two new counters for newly completed scans.
+- Workspace totals for indexed files, source bytes and primary-language code lines are recalculated from the final project catalogue before the snapshot is saved.
+- Expanded filter regression cases cover TypeScript / TSX, HTML, CSS, JSON, YAML, TOML and Markdown, including case-insensitive extensions, alongside subtitle, media, document, archive, font, generic text, log and tabular-export exclusions.
+- Added temporary-directory scan tests for filtered and oversized file accounting, repeat-scan cache consistency, nested-project ownership and loose-source collections.
+- The pre-analysis filter remains intentionally hard-coded. Custom filtering policies remain outside this release.
+
+The Rust package version is `0.1.7`; the user-facing application version is `0.1.3.4`.

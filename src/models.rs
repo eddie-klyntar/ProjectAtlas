@@ -77,7 +77,13 @@ pub struct ScanSnapshot {
     /// Number of filesystem entries visited during traversal.
     #[serde(default)]
     pub entries_visited: usize,
-    /// Files skipped by the pre-analysis extension filter or analysis size limit.
+    /// Files rejected by the extension/category filter before metadata collection.
+    #[serde(default)]
+    pub prefiltered_files: usize,
+    /// Recognised analysis inputs skipped because they exceed the per-file analysis limit.
+    #[serde(default)]
+    pub oversized_files: usize,
+    /// Combined exclusion total retained for backward-compatible snapshots and exports.
     #[serde(default)]
     pub excluded_files: usize,
     /// Source-like files outside recognised project roots (not included in project totals).
