@@ -1891,6 +1891,9 @@ fn analyse_technology_inventory(files: &[FileEntry]) -> (Vec<DependencyInfo>, Ve
             }
         }
     }
+    for technology in technologies.values_mut() {
+        technology.evidence.sort();
+    }
     (dependencies, technologies.into_values().collect())
 }
 
@@ -2539,6 +2542,43 @@ dev_dependencies:
         assert!(vite.evidence.iter().any(|evidence| evidence.contains("vite.config.ts")));
         assert!(project.frameworks.contains(&"React".to_owned()));
         assert!(project.frameworks.contains(&"Vite".to_owned()));
+
+        let second = scan_test_workspace(workspace.path(), Some(snapshot.clone()));
+        assert_eq!(second.cache_hits, 1);
+        let cached = second.projects.iter().find(|item| item.path == project.path).unwrap();
+        assert_eq!(cached.dependencies.len(), project.dependencies.len());
+        assert_eq!(cached.technologies.len(), project.technologies.len());
+        assert_eq!(cached.technologies, project.technologies);
+
+        let mut schema_seven = snapshot.clone();
+        schema_seven.schema_version = 7;
+        let rebuilt = scan_test_workspace(workspace.path(), Some(schema_seven));
+        assert_eq!(rebuilt.cache_hits, 0, "schema-seven snapshots must be re-analysed for dependency intelligence");
+    }
+
+    #[test]
+    fn requirements_txt_is_not_opened_as_a_dependency_inventory() {
+        let mut dependencies = Vec::new();
+        parse_dependency_manifest("requirements.txt", "Django>=5\nFastAPI>=0.1\n", &mut dependencies);
+        assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn technology_registry_recognises_gradle_plugins_without_substring_scanning() {
+        let mut dependencies = Vec::new();
+        parse_gradle_dependencies(
+            r#"plugins { id("org.springframework.boot") version "3.3.0" }"#,
+            &mut dependencies,
+        );
+        let mut technologies = BTreeMap::new();
+        for dependency in &dependencies {
+            for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
+                rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
+            }) {
+                record_technology(&mut technologies, rule.name, rule.category, "Declared", dependency.name.clone());
+            }
+        }
+        assert!(technologies.contains_key("spring boot"));
     }
 
     #[test]
