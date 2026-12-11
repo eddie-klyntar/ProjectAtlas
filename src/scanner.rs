@@ -815,7 +815,10 @@ fn collect_workspace_declarations(
                         member_paths: Vec::new(),
                     });
                 }
-                _ if file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("sln")) => {
+                _ if file.path.extension().is_some_and(|ext| {
+                    let extension = ext.to_string_lossy();
+                    extension.eq_ignore_ascii_case("sln") || extension.eq_ignore_ascii_case("slnx")
+                }) => {
                     let Some(text) = read_small_manifest(&file.path, 1024 * 1024) else { continue; };
                     let member_paths = parse_solution_project_paths(&text, root);
                     if member_paths.is_empty() { continue; }
@@ -1285,6 +1288,9 @@ fn classify_project(
 
     if joined.contains("cargo") {
         let manifest = read_small_manifest(&project_path.join("Cargo.toml"), 1024 * 1024).unwrap_or_default();
+        if manifest.to_lowercase().contains("proc-macro = true") {
+            return "Rust tooling / procedural macro".to_owned();
+        }
         let has_library = project_path.join("src/lib.rs").is_file() || manifest.contains("[lib]");
         let has_application = project_path.join("src/main.rs").is_file()
             || project_path.join("src/bin").is_dir()
@@ -1335,7 +1341,7 @@ fn classify_project(
             return "Python application".to_owned();
         }
         if manifest.contains("[project.scripts]") || manifest.contains("[project.gui-scripts]") {
-            return "Python application / CLI".to_owned();
+            return "Python tooling / CLI".to_owned();
         }
         if project_path.join("src").is_dir() && (manifest.contains("[build-system]") || project_path.join("setup.py").is_file()) {
             return "Python library".to_owned();
@@ -1349,6 +1355,9 @@ fn classify_project(
                 Some("csproj" | "fsproj" | "vbproj")))
             .map(|file| file.path.clone());
         let text = project_file.and_then(|path| read_small_manifest(&path, 512 * 1024)).unwrap_or_default().to_lowercase();
+        if text.contains("<packastool>true</packastool>") {
+            return ".NET tooling".to_owned();
+        }
         if text.contains("<outputtype>exe</outputtype>") || text.contains("<outputtype>winexe</outputtype>") {
             return ".NET application".to_owned();
         }
@@ -1363,6 +1372,9 @@ fn classify_project(
             .or_else(|| read_small_manifest(&project_path.join("build.gradle.kts"), 512 * 1024))
             .unwrap_or_default()
             .to_lowercase();
+        if build.contains("java-gradle-plugin") || build.contains("gradleplugin") {
+            return "Gradle plugin / tooling project".to_owned();
+        }
         if build.contains("com.android.application") || build.contains("application") {
             return "JVM / Android application".to_owned();
         }
