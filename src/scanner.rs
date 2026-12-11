@@ -449,7 +449,7 @@ pub fn scan_roots(
                 }
 
                 let name = if is_collection {
-                    format!("Loose files · {root_label_for_analysis}")
+                    format!("Loose files · {}", project_path.file_name().and_then(|name| name.to_str()).unwrap_or(&root_label_for_analysis))
                 } else {
                     project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
                 };
@@ -1012,7 +1012,7 @@ fn wildcard_segment_matches(pattern: &str, value: &str) -> bool {
     let mut star_value_index = 0usize;
 
     while value_index < value.len() {
-        if pattern_index < pattern.len() && pattern[pattern_index] == value[value_index] {
+        if pattern_index < pattern.len() && pattern[pattern_index].eq_ignore_ascii_case(&value[value_index]) {
             pattern_index += 1;
             value_index += 1;
         } else if pattern_index < pattern.len() && pattern[pattern_index] == '*' {
