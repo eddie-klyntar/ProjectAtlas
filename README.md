@@ -93,6 +93,14 @@ The standard build command performs the release build only. It does not run `car
 .\scripts\build.ps1
 ```
 
+To run the scanner and snapshot regression suite on Windows:
+
+```powershell
+.\scripts\test.ps1
+```
+
+The test runner uses the configured GNULLVM host and import libraries, restores the previous `RUSTFLAGS` value when it exits, and runs `cargo test --locked`. It creates development-profile artifacts under `target\\debug`; use the package script's `-CleanBuildArtifacts` option after testing when you want to reclaim that space.
+
 To run the optional development check as well:
 
 ```powershell
