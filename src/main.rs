@@ -1,6 +1,7 @@
 mod app;
 mod models;
 mod scanner;
+mod release_info;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
