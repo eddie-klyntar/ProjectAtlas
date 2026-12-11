@@ -74,6 +74,18 @@ pub struct ScanSnapshot {
     /// Total scan wall-clock duration in milliseconds.
     #[serde(default)]
     pub scan_duration_ms: u64,
+    /// Time spent walking selected directory trees, in milliseconds.
+    #[serde(default)]
+    pub traversal_duration_ms: u64,
+    /// Time spent assigning files to detected projects and building the project catalogue.
+    #[serde(default)]
+    pub project_grouping_duration_ms: u64,
+    /// Time spent analysing project files with Tokei and reusing cached project results.
+    #[serde(default)]
+    pub analysis_duration_ms: u64,
+    /// Version of the scan diagnostics fields populated by this snapshot.
+    #[serde(default)]
+    pub diagnostics_version: u32,
     /// Number of filesystem entries visited during traversal.
     #[serde(default)]
     pub entries_visited: usize,
@@ -105,6 +117,8 @@ pub enum Page {
     Frameworks,
     Repositories,
     Settings,
+    WhatsNew,
+    About,
 }
 
 impl Page {
@@ -116,6 +130,8 @@ impl Page {
             Self::Frameworks => "Frameworks",
             Self::Repositories => "Repositories",
             Self::Settings => "Scan settings",
+            Self::WhatsNew => "What's New",
+            Self::About => "About ProjectAtlas",
         }
     }
 
@@ -127,6 +143,8 @@ impl Page {
             Self::Frameworks => "Frameworks and tools identified from project manifests.",
             Self::Repositories => "Git repositories found inside your scan roots.",
             Self::Settings => "Choose the folders ProjectAtlas is allowed to inspect.",
+            Self::WhatsNew => "Release history, improvements and fixes.",
+            Self::About => "Project details, credits, dependencies and licensing.",
         }
     }
 }

@@ -1,5 +1,6 @@
 use crate::models::{AppConfig, FileCodeStat, LanguageStat, Page, ProjectInfo, ScanRoot, ScanSnapshot};
 use crate::scanner::{self, ScanEvent};
+use crate::release_info::{APP_VERSION, DIRECT_DEPENDENCIES, RELEASE_HISTORY};
 use eframe::egui::{self, Align, Color32, FontId, Frame, Layout, RichText, CornerRadius, Stroke, Vec2};
 use std::fs;
 use std::path::PathBuf;
@@ -242,10 +243,15 @@ impl ProjectAtlasApp {
                 ui.label(RichText::new("CONFIGURATION").size(9.0).strong().color(MUTED));
                 ui.add_space(7.0);
                 self.nav_item(ui, Page::Settings, "⚙", "Scan settings");
+                ui.add_space(18.0);
+                ui.label(RichText::new("INFORMATION").size(9.0).strong().color(MUTED));
+                ui.add_space(7.0);
+                self.nav_item(ui, Page::WhatsNew, "✦", "What's New");
+                self.nav_item(ui, Page::About, "ⓘ", "About ProjectAtlas");
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);
                     ui.label(RichText::new("LOCAL-FIRST  ·  READ-ONLY").size(8.5).color(MUTED));
-                    ui.label(RichText::new("PROJECTATLAS  0.1.3.4").size(9.0).strong().color(CYAN));
+                    ui.label(RichText::new(format!("PROJECTATLAS  {APP_VERSION}")).size(9.0).strong().color(CYAN));
                     ui.add_space(6.0);
                     let roots = self.config.roots.iter().filter(|root| root.enabled).count();
                     let root_text = format!("{} scan root{} enabled", roots, if roots == 1 { "" } else { "s" });
@@ -316,6 +322,8 @@ impl eframe::App for ProjectAtlasApp {
                             Page::Frameworks => self.render_frameworks(ui),
                             Page::Repositories => self.render_repositories(ui),
                             Page::Settings => self.render_settings(ui),
+                            Page::WhatsNew => self.render_whats_new(ui),
+                            Page::About => self.render_about(ui),
                         }
                     });
                 ui.separator();
@@ -464,7 +472,14 @@ impl ProjectAtlasApp {
                     detail_row(ui, "Oversized analysis inputs", &format_number(snapshot.oversized_files as u64));
                 }
                 detail_row(ui, "Scan warnings", &snapshot.errors.len().to_string());
-                detail_row(ui, "Scan duration", &format!("{:.1}s", snapshot.scan_duration_ms as f64 / 1000.0));
+                detail_row(ui, "Total scan duration", &format!("{:.1}s", snapshot.scan_duration_ms as f64 / 1000.0));
+                if snapshot.diagnostics_version >= 1 {
+                    detail_row(ui, "Directory traversal", &format!("{:.1}s", snapshot.traversal_duration_ms as f64 / 1000.0));
+                    detail_row(ui, "Project grouping", &format!("{:.1}s", snapshot.project_grouping_duration_ms as f64 / 1000.0));
+                    detail_row(ui, "Project analysis + cache", &format!("{:.1}s", snapshot.analysis_duration_ms as f64 / 1000.0));
+                } else {
+                    detail_row(ui, "Phase timings", "Run a scan to collect diagnostics");
+                }
                 detail_row(ui, "Directory entries visited", &snapshot.entries_visited.to_string());
                 detail_row(ui, "CPU workers", &snapshot.worker_threads.to_string());
                 detail_row(ui, "Projects reused", &snapshot.cache_hits.to_string());
@@ -796,6 +811,85 @@ finally in one view.").size(27.0).strong().color(TEXT));
                 "Force full source re-analysis on the next scan (ignore cached project results)",
             );
             ui.label(RichText::new("Normal scans still walk the selected folders to detect additions and removals, but unchanged projects reuse their previous language/framework analysis. File changes are detected using path, size and modified-time metadata. Use a full re-analysis when you suspect a file changed without its metadata being updated.").size(9.5).color(MUTED));
+        });
+    }
+
+    fn render_whats_new(&mut self, ui: &mut egui::Ui) {
+        for (index, release) in RELEASE_HISTORY.iter().enumerate() {
+            panel(ui, release.title, release.subtitle, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(release.version).size(18.0).strong().color(CYAN));
+                    if index == 0 {
+                        tag(ui, "CURRENT BUILD", GREEN);
+                    }
+                });
+                ui.add_space(5.0);
+                ui.label(RichText::new(release.summary).size(10.5).color(TEXT));
+                ui.add_space(8.0);
+                for change in release.changes {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("•").color(CYAN).strong());
+                        ui.label(RichText::new(*change).size(9.5).color(MUTED));
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+            ui.add_space(12.0);
+        }
+        ui.label(RichText::new("Release notes describe user-visible changes. Internal dependency updates and maintenance-only commits may not appear here.").size(9.0).color(MUTED).italics());
+    }
+
+    fn render_about(&mut self, ui: &mut egui::Ui) {
+        ui.columns(2, |columns| {
+            panel(&mut columns[0], "PROJECTATLAS", "A local-first development ecosystem observatory", |ui| {
+                ui.label(RichText::new("Explore your code. Understand your ecosystem.").size(15.0).strong().color(TEXT));
+                ui.add_space(7.0);
+                ui.label(RichText::new("ProjectAtlas discovers software projects inside folders you choose, then analyses their languages, frameworks, source footprint and Git repository structure.").size(10.0).color(MUTED));
+                ui.add_space(10.0);
+                detail_row(ui, "Application version", APP_VERSION);
+                detail_row(ui, "Language", "Rust · Edition 2024");
+                detail_row(ui, "Desktop UI", "eframe / egui");
+                detail_row(ui, "Renderer", "Glow / OpenGL");
+                detail_row(ui, "Operating focus", "Windows desktop");
+                detail_row(ui, "Operating model", "Local-first · read-only");
+                ui.add_space(8.0);
+                ui.hyperlink_to("ProjectAtlas on GitHub", "https://github.com/eddie-klyntar/ProjectAtlas");
+                ui.hyperlink_to("Project licence · MIT", "https://github.com/eddie-klyntar/ProjectAtlas/blob/main/LICENSE");
+            });
+            panel(&mut columns[1], "CREDITS & ACKNOWLEDGEMENTS", "People and tools behind this project", |ui| {
+                ui.label(RichText::new("Aryan").size(13.0).strong().color(CYAN));
+                ui.label(RichText::new("Project creator · concept, product direction, requirements, prioritisation, hands-on testing and final decisions.").size(9.5).color(MUTED));
+                ui.add_space(12.0);
+                ui.hyperlink_to("ChatGPT · OpenAI", "https://openai.com/chatgpt/");
+                ui.label(RichText::new("AI-assisted development collaborator · brainstorming, architecture discussions, code drafting, debugging support and test planning.").size(9.5).color(MUTED));
+                ui.add_space(12.0);
+                ui.label(RichText::new("Open-source maintainers").size(13.0).strong().color(GREEN));
+                ui.label(RichText::new("Thanks to the authors and maintainers of the Rust crates and wider open-source projects listed below. ProjectAtlas depends on their work rather than reimplementing those foundations.").size(9.5).color(MUTED));
+                ui.add_space(10.0);
+                ui.label(RichText::new("Project direction, source review, release decisions and validation remain with the project creator. ChatGPT is credited as an AI tool, not as a human author or rights holder.").size(9.0).color(MUTED).italics());
+            });
+        });
+        ui.add_space(12.0);
+        panel(ui, "DIRECT DEPENDENCIES", "Runtime crates declared by ProjectAtlas · versions pinned by Cargo.lock", |ui| {
+            for dependency in DIRECT_DEPENDENCIES {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.hyperlink_to(dependency.name, dependency.url);
+                            ui.label(RichText::new(dependency.version).size(9.0).color(CYAN).monospace());
+                        });
+                        ui.label(RichText::new(dependency.purpose).size(9.0).color(MUTED));
+                    });
+                });
+                ui.separator();
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("These are direct dependencies. Cargo.lock also records the transitive dependencies they bring in; each dependency remains governed by its own licence and notices.").size(9.0).color(MUTED));
+        });
+        ui.add_space(12.0);
+        panel(ui, "LICENSING", "ProjectAtlas and third-party software", |ui| {
+            ui.label(RichText::new("ProjectAtlas is distributed under the MIT licence. Third-party crates and bundled components retain their respective licences and copyright notices. Consult the repository's LICENSE file and each upstream package for the applicable terms.").size(9.5).color(MUTED));
+            ui.hyperlink_to("Read the ProjectAtlas MIT licence", "https://github.com/eddie-klyntar/ProjectAtlas/blob/main/LICENSE");
         });
     }
 

@@ -1,21 +1,23 @@
-# ProjectAtlas 0.1.3.4
+# ProjectAtlas 0.1.4
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
 ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## What is in 0.1.3.4
+## What is in 0.1.4
 
 - Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
 - Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
 - Scrollable page workspace with a pinned page header and status strip.
 - Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
+- Scan-phase diagnostics for directory traversal, project grouping and project analysis/cache reuse.
+- In-app **About** and **What's New** pages, including project credits, direct dependencies, licence information and release history.
 
 - Native desktop GUI built with `eframe` / `egui` (no WebView, no HTML frontend).
 - Tokei 15 language analysis (150+ language definitions).
 - Language-presence ranking: a project is counted once for every language it contains.
 - Dominant-language ranking: each project contributes at most one primary language, selected by Tokei code-line totals.
-- Basic project discovery from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
+- Basic project grouping from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
 - Basic framework signature detection from bounded text reads.
 - Nested-project ownership: each scanned file is assigned to its nearest detected project root, preventing parent workspaces and nested projects from double-counting the same file.
 - Git repository detection by checking `.git` metadata in project ancestors.
@@ -131,7 +133,7 @@ The development profile disables debug symbols and incremental compilation to ke
 
 ## Current limitations / next milestones
 
-0.1.3.4 continues the functional foundation, not a full static-analysis suite.
+0.1.4 continues the functional foundation, not a full static-analysis suite.
 
 - Framework detection is signature-based and does not resolve every package manager's dependency graph.
 - Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
@@ -234,7 +236,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 
 Launch `target\release\project-atlas.exe`, then run **Scan Now** once. That migration scan must re-analyse the projects one time because the previous snapshot does not contain file-level LOC rankings. The previous snapshot is preserved until the new scan completes successfully.
 
-The Rust package version is `0.1.7`; the user-facing application version is `0.1.3.4`.
+The Rust package version is `0.1.8`; the user-facing application version is `0.1.4`.
 
 
 
@@ -263,3 +265,36 @@ The pre-filter is intentionally hard-coded in 0.1.3.3. User-configurable file-ca
 - The pre-analysis filter remains intentionally hard-coded. Custom filtering policies remain outside this release.
 
 The Rust package version is `0.1.7`; the user-facing application version is `0.1.3.4`.
+
+
+## Credits
+
+- **Aryan** — project creator; concept, product direction, requirements, prioritisation, hands-on testing and final decisions.
+- **ChatGPT (OpenAI)** — AI-assisted development collaborator for brainstorming, architecture discussions, code drafting, debugging support and test planning.
+- **Open-source authors and maintainers** — acknowledgement for the libraries and wider projects that make ProjectAtlas possible.
+
+ChatGPT is credited as an AI tool, not as a human author or rights holder. Project direction, source review, validation and release decisions remain with the project creator.
+
+## Direct dependencies
+
+Versions below are the versions resolved and pinned in `Cargo.lock`. These are ProjectAtlas's direct dependencies; the lockfile also lists the transitive dependencies they bring in.
+
+| Dependency | Version | Purpose |
+|---|---:|---|
+| [eframe](https://crates.io/crates/eframe) | 0.38.0 | Native desktop application framework; hosts the egui interface and Glow renderer. |
+| [ignore](https://crates.io/crates/ignore) | 0.4.35 | Parallel, ignore-aware filesystem traversal with Git ignore support. |
+| [rayon](https://crates.io/crates/rayon) | 1.12.0 | Data-parallel CPU execution for project-level analysis. |
+| [tokei](https://crates.io/crates/tokei) | 15.0.0 | Programming-language recognition and language-aware code statistics. |
+| [serde](https://crates.io/crates/serde) | 1.0.230 | Typed serialisation and deserialisation of application data. |
+| [serde_json](https://crates.io/crates/serde_json) | 1.0.157 | JSON configuration, snapshot persistence and report serialisation. |
+| [rfd](https://crates.io/crates/rfd) | 0.18.0 | Native file and folder selection dialogs. |
+
+ProjectAtlas is distributed under the MIT licence. Third-party crates and bundled components retain their respective licences and copyright notices. See the repository's `LICENSE` file and each upstream package for applicable terms.
+
+## 0.1.4 scan diagnostics and project information
+
+- Added per-scan timing measurements for directory traversal, project grouping, and project analysis/cache reuse, alongside total wall-clock scan duration.
+- Added the **About ProjectAtlas** page with project details, creator and AI-assistance credits, direct dependency versions, upstream package links and licensing information.
+- Added the **What's New** page with in-app release history. Future releases should add their user-visible changes to the `RELEASE_HISTORY` list in `src/release_info.rs`.
+- Added scan-phase timings to the Overview scan-footprint panel. Existing snapshots remain readable; phase timings appear after a scan with the new build.
+- Cargo package version: `0.1.8`; user-facing application version: `0.1.4`.

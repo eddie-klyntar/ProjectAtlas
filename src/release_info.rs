@@ -1,0 +1,142 @@
+pub const APP_VERSION: &str = "0.1.4";
+
+pub struct DependencyCredit {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub purpose: &'static str,
+    pub url: &'static str,
+}
+
+pub const DIRECT_DEPENDENCIES: &[DependencyCredit] = &[
+    DependencyCredit {
+        name: "eframe",
+        version: "0.38.0",
+        purpose: "Native desktop application framework; hosts the egui interface and Glow renderer.",
+        url: "https://crates.io/crates/eframe",
+    },
+    DependencyCredit {
+        name: "ignore",
+        version: "0.4.35",
+        purpose: "Parallel, ignore-aware filesystem traversal with Git ignore support.",
+        url: "https://crates.io/crates/ignore",
+    },
+    DependencyCredit {
+        name: "rayon",
+        version: "1.12.0",
+        purpose: "Data-parallel CPU execution for project-level analysis.",
+        url: "https://crates.io/crates/rayon",
+    },
+    DependencyCredit {
+        name: "tokei",
+        version: "15.0.0",
+        purpose: "Programming-language recognition and language-aware code statistics.",
+        url: "https://crates.io/crates/tokei",
+    },
+    DependencyCredit {
+        name: "serde",
+        version: "1.0.230",
+        purpose: "Typed serialisation and deserialisation of application data.",
+        url: "https://crates.io/crates/serde",
+    },
+    DependencyCredit {
+        name: "serde_json",
+        version: "1.0.157",
+        purpose: "JSON configuration, snapshot persistence and report serialisation.",
+        url: "https://crates.io/crates/serde_json",
+    },
+    DependencyCredit {
+        name: "rfd",
+        version: "0.18.0",
+        purpose: "Native file and folder selection dialogs.",
+        url: "https://crates.io/crates/rfd",
+    },
+];
+
+pub struct ReleaseEntry {
+    pub version: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub summary: &'static str,
+    pub changes: &'static [&'static str],
+}
+
+pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
+    ReleaseEntry {
+        version: APP_VERSION,
+        title: "SCAN DIAGNOSTICS & PROJECT INFORMATION",
+        subtitle: "Current development build",
+        summary: "A new diagnostic view explains where scan time is spent, while About and What's New make the project, contributors and release history visible inside the application.",
+        changes: &[
+            "Added scan-phase timings for directory traversal, project grouping and project analysis/cache reuse, alongside total scan duration.",
+            "Added an About page with the project overview, creator and AI-assistance credits, direct dependency list, upstream links and licence information.",
+            "Added this What's New page so each release can publish its user-visible changes in the application.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.3.4",
+        title: "SCANNER STABILISATION",
+        subtitle: "Regression coverage and counting consistency",
+        summary: "Strengthened the scanner's correctness checks and made file-exclusion statistics more informative.",
+        changes: &[
+            "Separated extension-filtered files from oversized recognised analysis inputs.",
+            "Recalculated workspace file, byte and code-line totals from the final project catalogue.",
+            "Added regression tests for supported and excluded extensions, repeat-scan cache reuse, nested projects and loose-source collections.",
+            "Preserved compatibility with existing schema-5 snapshots while introducing schema 6.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.3.3",
+        title: "PRE-ANALYSIS FILE FILTERING",
+        subtitle: "Cleaner source statistics",
+        summary: "Added an explicit filtering boundary before file metadata collection and Tokei analysis.",
+        changes: &[
+            "Excluded subtitles, media, documents, archives, fonts, generic text/log files and other non-source assets.",
+            "Retained source, web/markup, configuration and Markdown inputs, with filename-only handling for requirements.txt.",
+            "Added a visible exclusion count and migrated cached analysis to the new file policy.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.3.2",
+        title: "OVERVIEW USABILITY & SOURCE FILE SPOTLIGHT",
+        subtitle: "Workspace visibility",
+        summary: "Improved long-page navigation and added a file-level view of the largest source files.",
+        changes: &[
+            "Made page content vertically scrollable while keeping the header and status strip visible.",
+            "Added a workspace-wide Largest Source Files ranking based on Tokei code lines.",
+            "Retained bounded top-file reports per project for predictable snapshot size.",
+        ],
+    },
+    ReleaseEntry {
+        version: "0.1.3.1",
+        title: "SCANNER PERFORMANCE",
+        subtitle: "Parallelism and incremental reuse",
+        summary: "Improved the first performance foundation for larger development folders.",
+        changes: &[
+            "Used parallel filesystem traversal and parallel project-level language analysis.",
+            "Reused unchanged project analysis using file-path and metadata fingerprints.",
+            "Reduced repeated metadata work and excluded known dependency and SDK caches.",
+        ],
+    },
+];
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_release_is_the_first_whats_new_entry() {
+        assert_eq!(RELEASE_HISTORY.first().map(|release| release.version), Some(APP_VERSION));
+    }
+
+    #[test]
+    fn direct_dependencies_have_versions_and_upstream_links() {
+        assert_eq!(DIRECT_DEPENDENCIES.len(), 7);
+        for dependency in DIRECT_DEPENDENCIES {
+            assert!(!dependency.name.trim().is_empty());
+            assert!(!dependency.version.trim().is_empty());
+            assert!(!dependency.purpose.trim().is_empty());
+            assert!(dependency.url.starts_with("https://crates.io/crates/"));
+        }
+    }
+}

@@ -90,6 +90,7 @@ pub fn scan_roots(
         scanned_at_unix: now_unix(),
         scanned_roots: roots.clone(),
         worker_threads: worker_count,
+        diagnostics_version: 1,
         ..ScanSnapshot::default()
     };
     let mut unique_git_roots = std::collections::HashSet::<PathBuf>::new();
@@ -122,6 +123,7 @@ pub fn scan_roots(
         let prefiltered_files = Arc::new(AtomicUsize::new(0));
         let oversized_files = Arc::new(AtomicUsize::new(0));
 
+        let traversal_started = Instant::now();
         let mut walker_builder = WalkBuilder::new(root);
         walker_builder
             .threads(worker_count)
@@ -267,10 +269,15 @@ pub fn scan_roots(
             })
         });
 
+        snapshot.traversal_duration_ms = snapshot.traversal_duration_ms.saturating_add(
+            traversal_started.elapsed().as_millis().min(u64::MAX as u128) as u64
+        );
+
         if cancel.load(Ordering::Relaxed) {
             return Err("Scan cancelled by user.".to_owned());
         }
 
+        let grouping_started = Instant::now();
         let files = collected_files.lock()
             .map(|mut files| std::mem::take(&mut *files))
             .unwrap_or_default();
@@ -340,6 +347,9 @@ pub fn scan_roots(
                 (project_path, candidate, assigned_files)
             })
             .collect();
+        snapshot.project_grouping_duration_ms = snapshot.project_grouping_duration_ms.saturating_add(
+            grouping_started.elapsed().as_millis().min(u64::MAX as u128) as u64
+        );
         let candidate_count = candidate_items.len();
         let completed_projects = AtomicUsize::new(0);
         let reused_projects = AtomicUsize::new(0);
@@ -347,6 +357,7 @@ pub fn scan_roots(
         let root_label_for_analysis = root_label.clone();
         let root_number = root_index + 1;
 
+        let analysis_started = Instant::now();
         let projects_for_root: Vec<ProjectInfo> = analysis_pool.install(|| {
             candidate_items.into_par_iter().filter_map(|(project_path, candidate, assigned_files)| {
                 if cancel.load(Ordering::Relaxed) {
@@ -438,6 +449,9 @@ pub fn scan_roots(
                 Some(project)
             }).collect()
         });
+        snapshot.analysis_duration_ms = snapshot.analysis_duration_ms.saturating_add(
+            analysis_started.elapsed().as_millis().min(u64::MAX as u128) as u64
+        );
 
         if cancel.load(Ordering::Relaxed) {
             return Err("Scan cancelled by user.".to_owned());
@@ -1108,6 +1122,11 @@ mod tests {
 
         let first = scan_test_workspace(workspace.path(), None);
         assert_snapshot_totals_match_projects(&first);
+        assert_eq!(first.diagnostics_version, 1);
+        let measured_phases = first.traversal_duration_ms
+            .saturating_add(first.project_grouping_duration_ms)
+            .saturating_add(first.analysis_duration_ms);
+        assert!(measured_phases <= first.scan_duration_ms);
         let project = first.projects.iter()
             .find(|project| project.path == app)
             .expect("manifest-backed project should be discovered");
@@ -1219,6 +1238,10 @@ mod tests {
         assert_eq!(snapshot.excluded_files, 17);
         assert_eq!(snapshot.prefiltered_files, 0);
         assert_eq!(snapshot.oversized_files, 0);
+        assert_eq!(snapshot.diagnostics_version, 0);
+        assert_eq!(snapshot.traversal_duration_ms, 0);
+        assert_eq!(snapshot.project_grouping_duration_ms, 0);
+        assert_eq!(snapshot.analysis_duration_ms, 0);
     }
 
     fn assert_snapshot_totals_match_projects(snapshot: &ScanSnapshot) {
