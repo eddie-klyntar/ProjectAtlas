@@ -223,8 +223,16 @@ impl ProjectAtlasApp {
             return;
         };
         let Some(path) = rfd::FileDialog::new().set_file_name("projectatlas-projects.csv").save_file() else { return; };
-        let mut csv = String::from("name,kind,path,git,files,size_bytes,code_lines,dominant_language,frameworks\n");
+        let mut csv = String::from("name,kind,path,git,files,size_bytes,code_lines,dominant_language,frameworks,technologies,dependencies\n");
         for project in &snapshot.projects {
+            let technologies = project.technologies.iter()
+                .map(|technology| format!("{} [{}]", technology.name, technology.confidence))
+                .collect::<Vec<_>>().join("; ");
+            let dependencies = project.dependencies.iter()
+                .map(|dependency| format!("{} {} ({})", dependency.name,
+                    dependency.version_requirement.as_deref().unwrap_or("version unspecified"),
+                    dependency.group))
+                .collect::<Vec<_>>().join("; ");
             let row = [
                 csv_cell(&project.name),
                 csv_cell(&project.kind),
@@ -235,6 +243,8 @@ impl ProjectAtlasApp {
                 project.code_lines.to_string(),
                 csv_cell(project.dominant_language.as_deref().unwrap_or("")),
                 csv_cell(&project.frameworks.join("; ")),
+                csv_cell(&technologies),
+                csv_cell(&dependencies),
             ].join(",");
             csv.push_str(&row);
             csv.push('\n');
@@ -779,12 +789,43 @@ finally in one view.").size(27.0).strong().color(TEXT));
 
                     ui.add_space(8.0);
                     ui.label(RichText::new("FRAMEWORKS & TOOLS").size(9.0).strong().color(MUTED));
-                    if project.frameworks.is_empty() {
-                        empty_hint(ui, "No known framework signature detected.");
+                    if project.technologies.is_empty() {
+                        empty_hint(ui, "No supported framework or tool declaration/configuration was found.");
                     } else {
-                        ui.horizontal_wrapped(|ui| {
-                            for framework in &project.frameworks { tag(ui, framework, PURPLE); }
-                        });
+                        for technology in &project.technologies {
+                            ui.horizontal_wrapped(|ui| {
+                                tag(ui, &technology.name, PURPLE);
+                                tag(ui, &technology.category, BLUE);
+                                tag(ui, &technology.confidence, AMBER);
+                            });
+                            for evidence in technology.evidence.iter().take(3) {
+                                ui.label(RichText::new(format!("↳ {evidence}")).size(8.0).color(MUTED));
+                            }
+                        }
+                    }
+
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(format!("DECLARED DEPENDENCIES · {}", project.dependencies.len())).size(9.0).strong().color(MUTED));
+                    if project.dependencies.is_empty() {
+                        empty_hint(ui, "No direct dependency declarations were parsed from supported manifests.");
+                    } else {
+                        for dependency in project.dependencies.iter().take(24) {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&dependency.name).strong().color(TEXT).size(8.5));
+                                    ui.label(RichText::new(format!("{} · {} · {}", dependency.ecosystem, dependency.group, dependency.manifest))
+                                        .size(7.5).color(MUTED));
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(RichText::new(dependency.version_requirement.as_deref().unwrap_or("unspecified"))
+                                        .size(8.0).color(CYAN));
+                                });
+                            });
+                        }
+                        if project.dependencies.len() > 24 {
+                            ui.label(RichText::new(format!("… and {} more declarations", project.dependencies.len() - 24))
+                                .size(8.0).color(MUTED));
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -1093,6 +1134,17 @@ fn project_matches_query(project: &ProjectInfo, query: &str) -> bool {
         || project.kind.to_lowercase().contains(&query)
         || project.dominant_language.as_deref().is_some_and(|language| language.to_lowercase().contains(&query))
         || project.frameworks.iter().any(|framework| framework.to_lowercase().contains(&query))
+        || project.technologies.iter().any(|technology| {
+            technology.name.to_lowercase().contains(&query)
+                || technology.category.to_lowercase().contains(&query)
+                || technology.evidence.iter().any(|evidence| evidence.to_lowercase().contains(&query))
+        })
+        || project.dependencies.iter().any(|dependency| {
+            dependency.name.to_lowercase().contains(&query)
+                || dependency.ecosystem.to_lowercase().contains(&query)
+                || dependency.group.to_lowercase().contains(&query)
+                || dependency.manifest.to_lowercase().contains(&query)
+        })
         || project.markers.iter().any(|marker| marker.to_lowercase().contains(&query))
         || project.discovery_reasons.iter().any(|reason| reason.to_lowercase().contains(&query))
         || project.workspace_root.as_ref().is_some_and(|root| root.display().to_string().to_lowercase().contains(&query))
