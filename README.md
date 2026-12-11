@@ -7,7 +7,7 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 ## What is in 0.1.3.4
 
 - Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
-- Separate counts for extension-filtered files and recognised source files rejected by the 8 MiB analysis limit.
+- Separate counts for extension-filtered files and recognised analysis inputs rejected by the 8 MiB analysis limit.
 - Scrollable page workspace with a pinned page header and status strip.
 - Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
 
@@ -255,7 +255,7 @@ The pre-filter is intentionally hard-coded in 0.1.3.3. User-configurable file-ca
 ## 0.1.3.4 stabilisation and regression coverage
 
 - Snapshot schema increments to version 6. Existing schema-5 snapshots remain readable, but cached project analyses are rebuilt once so the current scan policy is applied consistently.
-- Extension/category-filtered files and oversized recognised source files are now tracked independently. The overview shows separate **Extension-filtered files** and **Oversized source files** metrics; older snapshots show their legacy combined exclusion count until the first rescan.
+- Extension/category-filtered files and oversized recognised analysis inputs are now tracked independently. The overview shows separate **Extension-filtered files** and **Oversized analysis inputs** metrics; older snapshots show their legacy combined exclusion count until the first rescan.
 - The combined `excluded_files` field remains in the snapshot as a compatibility total, equal to the two new counters for newly completed scans.
 - Workspace totals for indexed files, source bytes and primary-language code lines are recalculated from the final project catalogue before the snapshot is saved.
 - Expanded filter regression cases cover TypeScript / TSX, HTML, CSS, JSON, YAML, TOML and Markdown, including case-insensitive extensions, alongside subtitle, media, document, archive, font, generic text, log and tabular-export exclusions.
