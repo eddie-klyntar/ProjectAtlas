@@ -1,0 +1,994 @@
+use crate::models::{FileCodeStat, LanguageStat, ProjectInfo, ScanSnapshot};
+use ignore::{DirEntry, WalkBuilder, WalkState};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use rayon::prelude::*;
+use tokei::{Config, LanguageType, Languages};
+
+#[derive(Debug)]
+pub enum ScanEvent {
+    Progress(String),
+    Complete(Result<ScanSnapshot, String>),
+}
+
+#[derive(Debug, Clone)]
+struct FileEntry {
+    path: PathBuf,
+    size: u64,
+    modified_unix: Option<u64>,
+    modified_nanos: Option<u128>,
+    /// False for metadata-only project markers (for example requirements.txt).
+    /// Such files affect project identity but are never passed to Tokei.
+    analysis_eligible: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProjectCandidate {
+    markers: BTreeSet<String>,
+}
+
+const SKIP_DIRS: &[&str] = &[
+    // Version control, dependency stores and generated build output.
+    ".git", ".hg", ".svn", "node_modules", "target", "dist", "build", "out",
+    ".venv", "venv", "__pycache__", ".idea", ".vs", "bin", "obj", ".gradle",
+    ".dart_tool", ".next", ".nuxt", ".turbo", ".cache", "vendor", "pods",
+    "deriveddata", ".pytest_cache", ".mypy_cache", ".ruff_cache", "coverage",
+    "site-packages", "bower_components", ".parcel-cache", ".svelte-kit",
+    ".cargo", ".rustup", ".npm", ".pnpm-store", ".yarn", ".nuget", ".m2",
+    ".tox", ".nox", ".stack-work", ".terraform", ".serverless", ".angular",
+    // Explicit SDK / language-module caches discovered in broad-drive inventories.
+    "phase0cache", "typewriter-phase0cache", "go-modules", "gomodcache", "go-build",
+    // IDE distributions and their bundled source stubs are not user workspaces.
+    "pycharm", "intellij", "intellij idea", "jetbrains toolbox",
+    // Windows/system locations and common non-development bulk directories.
+    "system volume information", "$recycle.bin", "windows", "program files",
+    "program files (x86)", "programdata", "appdata", "steamapps", "epic games",
+];
+
+// Avoid loading giant generated or bundled files into the language analyser.
+const MAX_ANALYSED_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
+const PROGRESS_EVERY_ENTRIES: usize = 5_000;
+const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
+const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 5;
+
+pub fn scan_roots(
+    roots: Vec<PathBuf>,
+    previous: Option<ScanSnapshot>,
+    tx: &Sender<ScanEvent>,
+    cancel: Arc<AtomicBool>,
+) -> Result<ScanSnapshot, String> {
+    let started = Instant::now();
+    let roots = normalize_roots(roots);
+    if roots.is_empty() {
+        return Err("Add at least one existing folder before scanning.".to_owned());
+    }
+
+    // Reuse per-project Tokei results when the filtered project file set and file
+    // metadata fingerprint are unchanged. Schema 5 introduces the pre-analysis
+    // file filter, so older snapshots are re-analysed once without excluded assets.
+    let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
+    let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
+        .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
+        .unwrap_or_default();
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|count| count.get().clamp(1, 12))
+        .unwrap_or(4);
+    let analysis_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(worker_count)
+        .build()
+        .map_err(|error| format!("Could not create the analysis worker pool: {error}"))?;
+
+    let mut snapshot = ScanSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        scanned_at_unix: now_unix(),
+        scanned_roots: roots.clone(),
+        worker_threads: worker_count,
+        ..ScanSnapshot::default()
+    };
+    let mut unique_git_roots = std::collections::HashSet::<PathBuf>::new();
+    let total_roots = roots.len();
+
+    for (root_index, root) in roots.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Scan cancelled by user.".to_owned());
+        }
+        let root_label = root.file_name().and_then(|s| s.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| root.display().to_string());
+        let _ = tx.send(ScanEvent::Progress(format!(
+            "Preparing {root_label} · root {}/{} · {worker_count} CPU workers",
+            root_index + 1,
+            total_roots
+        )));
+
+        if !root.is_dir() {
+            snapshot.errors.push(format!("{} is not an accessible directory.", root.display()));
+            continue;
+        }
+
+        let collected_files = Arc::new(Mutex::new(Vec::<FileEntry>::new()));
+        let collected_candidates = Arc::new(Mutex::new(BTreeMap::<PathBuf, ProjectCandidate>::new()));
+        let collected_errors = Arc::new(Mutex::new(Vec::<String>::new()));
+        let visited_entries = Arc::new(AtomicUsize::new(0));
+        let selected_files = Arc::new(AtomicUsize::new(0));
+        let excluded_files = Arc::new(AtomicUsize::new(0));
+
+        let mut walker_builder = WalkBuilder::new(root);
+        walker_builder
+            .threads(worker_count)
+            // Do not set WalkBuilder::max_filesize here: we need to see the path
+            // and metadata for oversized source candidates so they can be counted
+            // as pre-filtered, while still never opening their contents.
+            .hidden(false)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .follow_links(false)
+            .same_file_system(true)
+            .filter_entry(|entry| should_visit(entry));
+
+        let files_shared = Arc::clone(&collected_files);
+        let candidates_shared = Arc::clone(&collected_candidates);
+        let errors_shared = Arc::clone(&collected_errors);
+        let visited_shared = Arc::clone(&visited_entries);
+        let selected_shared = Arc::clone(&selected_files);
+        let excluded_shared = Arc::clone(&excluded_files);
+        let cancel_shared = Arc::clone(&cancel);
+        let progress_sender = tx.clone();
+        let root_for_progress = root_label.clone();
+
+        walker_builder.build_parallel().run(|| {
+            let files = Arc::clone(&files_shared);
+            let candidates = Arc::clone(&candidates_shared);
+            let errors = Arc::clone(&errors_shared);
+            let visited = Arc::clone(&visited_shared);
+            let selected = Arc::clone(&selected_shared);
+            let excluded = Arc::clone(&excluded_shared);
+            let cancel = Arc::clone(&cancel_shared);
+            let sender = progress_sender.clone();
+            let label = root_for_progress.clone();
+            let root_index = root_index + 1;
+            let total_roots = total_roots;
+
+            Box::new(move |item| {
+                if cancel.load(Ordering::Relaxed) {
+                    return WalkState::Quit;
+                }
+                let entry = match item {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        if let Ok(mut list) = errors.lock() {
+                            list.push(error.to_string());
+                        }
+                        return WalkState::Continue;
+                    }
+                };
+
+                let visited_now = visited.fetch_add(1, Ordering::Relaxed) + 1;
+                if visited_now % PROGRESS_EVERY_ENTRIES == 0 {
+                    let indexed = selected.load(Ordering::Relaxed);
+                    let _ = sender.send(ScanEvent::Progress(format!(
+                        "{label} · {visited_now} entries checked · {indexed} source/manifest inputs queued · root {root_index}/{total_roots}"
+                    )));
+                }
+
+                if !entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
+                    return WalkState::Continue;
+                }
+
+                let path = entry.path();
+                let marker = marker_for_file(path).or_else(|| {
+                    if path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("index.html"))
+                        && looks_like_static_web_project(path, root)
+                    {
+                        Some("HTML entry point".to_owned())
+                    } else {
+                        None
+                    }
+                });
+
+                // Reject known non-source formats before requesting file metadata or
+                // handing any path to Tokei. requirements.txt is a special case:
+                // its filename can identify a Python project, but its contents are
+                // deliberately not read or counted as source.
+                let metadata_only_manifest = is_metadata_only_manifest(path);
+                if is_pre_analysis_excluded(path) && !metadata_only_manifest {
+                    excluded.fetch_add(1, Ordering::Relaxed);
+                    return WalkState::Continue;
+                }
+
+                let extension_or_name_match = !metadata_only_manifest && is_tokei_extension_or_name(path);
+                if marker.is_none() && !extension_or_name_match && path.extension().is_some() {
+                    return WalkState::Continue;
+                }
+                let Ok(metadata) = entry.metadata() else {
+                    return WalkState::Continue;
+                };
+                let size = metadata.len();
+
+                let language_file = extension_or_name_match ||
+                    (path.extension().is_none() && size <= MAX_SHEBANG_PROBE_BYTES
+                        && LanguageType::from_shebang(path).is_some());
+                if marker.is_none() && !language_file {
+                    return WalkState::Continue;
+                }
+
+                let analysis_eligible = !metadata_only_manifest
+                    && language_file
+                    && size <= MAX_ANALYSED_FILE_BYTES;
+                if language_file && size > MAX_ANALYSED_FILE_BYTES {
+                    excluded.fetch_add(1, Ordering::Relaxed);
+                    // A large ordinary source file cannot contribute to project
+                    // analysis. Keep an oversized recognised manifest as a
+                    // filename-only project marker, but do not create a loose
+                    // project from a lone oversized source file.
+                    if marker.is_none() {
+                        return WalkState::Continue;
+                    }
+                }
+
+                let file_path = path.to_path_buf();
+                let modified_time = metadata.modified().ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+                let modified_unix = modified_time.map(|duration| duration.as_secs());
+                // Keep sub-second precision for cache invalidation. Windows file
+                // timestamps are finer than whole seconds, and two edits can occur
+                // within the same second.
+                let modified_nanos = modified_time.map(|duration| duration.as_nanos());
+                if let Ok(mut list) = files.lock() {
+                    list.push(FileEntry {
+                        path: file_path.clone(),
+                        size,
+                        modified_unix,
+                        modified_nanos,
+                        analysis_eligible,
+                    });
+                }
+                if let Some(marker_name) = marker {
+                    if let Some(parent) = file_path.parent() {
+                        if let Ok(mut map) = candidates.lock() {
+                            map.entry(parent.to_path_buf()).or_default().markers.insert(marker_name);
+                        }
+                    }
+                }
+                selected.fetch_add(1, Ordering::Relaxed);
+                WalkState::Continue
+            })
+        });
+
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Scan cancelled by user.".to_owned());
+        }
+
+        let files = collected_files.lock()
+            .map(|mut files| std::mem::take(&mut *files))
+            .unwrap_or_default();
+        let candidates = collected_candidates.lock()
+            .map(|mut candidates| std::mem::take(&mut *candidates))
+            .unwrap_or_default();
+        let errors = collected_errors.lock()
+            .map(|mut errors| std::mem::take(&mut *errors))
+            .unwrap_or_default();
+        snapshot.errors.extend(errors.into_iter().map(|error| format!("{}: {error}", root.display())));
+        snapshot.entries_visited = snapshot.entries_visited.saturating_add(visited_entries.load(Ordering::Relaxed));
+        snapshot.excluded_files = snapshot.excluded_files.saturating_add(excluded_files.load(Ordering::Relaxed));
+
+        let mut grouped = HashMap::<PathBuf, Vec<FileEntry>>::new();
+        let mut loose_files = Vec::<FileEntry>::new();
+        for file in files {
+            let mut ancestor = file.path.parent();
+            let mut owner = None;
+            while let Some(directory) = ancestor {
+                if candidates.contains_key(directory) {
+                    owner = Some(directory.to_path_buf());
+                    break;
+                }
+                if directory == root { break; }
+                ancestor = directory.parent();
+            }
+            if let Some(project_root) = owner {
+                grouped.entry(project_root).or_default().push(file);
+            } else {
+                loose_files.push(file);
+            }
+        }
+
+        let mut candidates = candidates;
+        if is_drive_root_path(root) {
+            // Do not merge tens of thousands of unrelated drive-level files into
+            // one synthetic "project". Users can add a narrower folder as a root
+            // to inventory its loose scripts as a collection.
+            snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
+        } else if !loose_files.is_empty() && loose_files.iter().any(|file| is_primary_source_path(&file.path)) {
+            if loose_files.len() <= MAX_LOOSE_COLLECTION_FILES {
+                grouped.entry(root.clone()).or_default().extend(loose_files);
+                candidates.entry(root.clone()).or_insert_with(|| {
+                    let mut candidate = ProjectCandidate::default();
+                    candidate.markers.insert("Loose source files".to_owned());
+                    candidate
+                });
+            } else {
+                // A broad folder without a project manifest is not a useful single project.
+                // Let the user add smaller script folders as separate roots when needed.
+                snapshot.unassigned_files = snapshot.unassigned_files.saturating_add(loose_files.len());
+            }
+        }
+
+        // Move each project's file list into its analysis job rather than cloning it.
+        // This keeps peak memory bounded on large inventories.
+        let candidate_items: Vec<(PathBuf, ProjectCandidate, Vec<FileEntry>)> = candidates
+            .into_iter()
+            .map(|(project_path, candidate)| {
+                let assigned_files = grouped.remove(&project_path).unwrap_or_default();
+                (project_path, candidate, assigned_files)
+            })
+            .collect();
+        let candidate_count = candidate_items.len();
+        let completed_projects = AtomicUsize::new(0);
+        let reused_projects = AtomicUsize::new(0);
+        let progress_sender = tx.clone();
+        let root_label_for_analysis = root_label.clone();
+        let root_number = root_index + 1;
+
+        let projects_for_root: Vec<ProjectInfo> = analysis_pool.install(|| {
+            candidate_items.into_par_iter().filter_map(|(project_path, candidate, assigned_files)| {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let is_collection = candidate.markers.contains("Loose source files");
+                if is_collection && assigned_files.is_empty() {
+                    return None;
+                }
+
+                let marker_vec: Vec<String> = candidate.markers.iter().cloned().collect();
+                let fingerprint = fingerprint_files(&assigned_files, &marker_vec);
+                let git_root = find_git_root(&project_path);
+                let is_git = git_root.is_some();
+
+                if previous_schema_version >= SNAPSHOT_SCHEMA_VERSION {
+                    if let Some(previous) = previous_by_path.get(&project_path) {
+                    if previous.scan_fingerprint != 0
+                        && previous.scan_fingerprint == fingerprint
+                        && previous.markers == marker_vec
+                    {
+                        reused_projects.fetch_add(1, Ordering::Relaxed);
+                        let mut reused = previous.clone();
+                        reused.is_git = is_git;
+                        reused.git_root = git_root;
+                        reused.scan_fingerprint = fingerprint;
+                        let done = completed_projects.fetch_add(1, Ordering::Relaxed) + 1;
+                        if done == 1 || done % 10 == 0 || done == candidate_count {
+                            let hits = reused_projects.load(Ordering::Relaxed);
+                            let _ = progress_sender.send(ScanEvent::Progress(format!(
+                                "{root_label_for_analysis} · analysed {done}/{candidate_count} projects · {hits} reused from cache · root {root_number}/{total_roots}"
+                            )));
+                        }
+                        return Some(reused);
+                    }
+                    }
+                }
+
+                let name = if is_collection {
+                    format!("Loose files · {root_label_for_analysis}")
+                } else {
+                    project_path.file_name().and_then(|s| s.to_str()).unwrap_or("Project").to_owned()
+                };
+                let kind = project_kind(&marker_vec);
+                let frameworks = detect_frameworks(&project_path, &marker_vec);
+                let (stats, largest_files) = analyse_project_files(&assigned_files);
+                let latest_modified = assigned_files.iter().filter_map(|file| file.modified_unix).max();
+                let project_bytes = assigned_files.iter()
+                    .filter(|file| file.analysis_eligible)
+                    .map(|file| file.size)
+                    .sum();
+                let project_files = assigned_files.iter()
+                    .filter(|file| file.analysis_eligible)
+                    .count();
+                let source_code_lines = stats.iter()
+                    .filter(|language| is_primary_language(&language.name))
+                    .map(|language| language.code_lines)
+                    .sum::<usize>();
+                let dominant_language = stats.iter()
+                    .filter(|language| is_primary_language(&language.name) && language.code_lines > 0)
+                    .max_by_key(|language| language.code_lines)
+                    .map(|language| language.name.clone());
+
+                let project = ProjectInfo {
+                    name,
+                    path: project_path,
+                    kind,
+                    markers: marker_vec,
+                    frameworks,
+                    is_git,
+                    git_root,
+                    is_collection,
+                    files: project_files,
+                    total_bytes: project_bytes,
+                    code_lines: source_code_lines,
+                    dominant_language,
+                    languages: stats,
+                    largest_files,
+                    last_modified_unix: latest_modified,
+                    scan_fingerprint: fingerprint,
+                };
+                let done = completed_projects.fetch_add(1, Ordering::Relaxed) + 1;
+                if done == 1 || done % 10 == 0 || done == candidate_count {
+                    let hits = reused_projects.load(Ordering::Relaxed);
+                    let _ = progress_sender.send(ScanEvent::Progress(format!(
+                        "{root_label_for_analysis} · analysed {done}/{candidate_count} projects · {hits} reused from cache · root {root_number}/{total_roots}"
+                    )));
+                }
+                Some(project)
+            }).collect()
+        });
+
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Scan cancelled by user.".to_owned());
+        }
+
+        snapshot.cache_hits = snapshot.cache_hits.saturating_add(reused_projects.load(Ordering::Relaxed));
+        for project in projects_for_root {
+            snapshot.total_files = snapshot.total_files.saturating_add(project.files);
+            snapshot.total_bytes = snapshot.total_bytes.saturating_add(project.total_bytes);
+            snapshot.total_code_lines = snapshot.total_code_lines.saturating_add(project.code_lines);
+            if let Some(repository_root) = &project.git_root {
+                unique_git_roots.insert(repository_root.clone());
+            }
+            snapshot.projects.push(project);
+        }
+
+        let visited = visited_entries.load(Ordering::Relaxed);
+        let indexed = selected_files.load(Ordering::Relaxed);
+        let _ = tx.send(ScanEvent::Progress(format!(
+            "Finished {root_label} · {visited} entries checked · {indexed} source files queued · {reused} project results reused",
+            reused = reused_projects.load(Ordering::Relaxed)
+        )));
+    }
+
+    snapshot.repositories = unique_git_roots.len();
+    snapshot.projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    snapshot.languages = aggregate_languages(&snapshot.projects);
+    snapshot.framework_counts = aggregate_frameworks(&snapshot.projects);
+    snapshot.scan_duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    let _ = tx.send(ScanEvent::Progress(format!(
+        "Scan finished in {:.1}s · {} projects · {} unchanged projects reused · {} files pre-filtered · {} CPU workers",
+        snapshot.scan_duration_ms as f64 / 1000.0,
+        snapshot.projects.len(),
+        snapshot.cache_hits,
+        snapshot.excluded_files,
+        snapshot.worker_threads
+    )));
+    Ok(snapshot)
+}
+
+fn looks_like_static_web_project(index_file: &Path, scan_root: &Path) -> bool {
+    let Some(project_dir) = index_file.parent() else { return false; };
+    if project_dir == scan_root { return false; }
+
+    // When scanning a whole drive, do not let a top-level Downloads folder or
+    // other broad container become one giant web project from a stray index.html.
+    if is_drive_root_path(scan_root) && project_dir.parent() == Some(scan_root) {
+        return false;
+    }
+
+    [
+        "style.css", "styles.css", "main.css", "app.css",
+        "script.js", "main.js", "app.js", "src", "assets",
+    ].iter().any(|name| project_dir.join(name).exists())
+}
+
+
+fn is_drive_root_path(path: &Path) -> bool {
+    let value = path.as_os_str().to_string_lossy();
+    // Windows canonicalize() commonly returns the extended path form \\?\D:\.
+    let value = value.strip_prefix(r"\\?\").unwrap_or(value.as_ref());
+    let trimmed = value.trim_end_matches('\\').trim_end_matches('/');
+    trimmed.len() == 2 && trimmed.as_bytes().get(1) == Some(&b':')
+}
+
+fn is_primary_source_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .and_then(|extension| LanguageType::from_file_extension(&extension))
+        .map(|language| is_primary_language(&format!("{language:?}")))
+        .unwrap_or(false)
+}
+
+fn fingerprint_files(files: &[FileEntry], markers: &[String]) -> u64 {
+    // FNV-1a is deliberately used instead of DefaultHasher so fingerprints remain
+    // stable between application launches and can be persisted in snapshot.json.
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut ordered: Vec<&FileEntry> = files.iter().collect();
+    ordered.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+
+    for marker in markers {
+        feed(marker.as_bytes());
+    }
+    for file in ordered {
+        feed(file.path.to_string_lossy().as_bytes());
+        feed(&file.size.to_le_bytes());
+        feed(&file.modified_nanos.unwrap_or(0).to_le_bytes());
+        feed(&[u8::from(file.analysis_eligible)]);
+    }
+    hash
+}
+
+
+// Extensions that are known not to be source, web/markup, configuration, or
+// documentation inputs for ProjectAtlas. This check runs before metadata reads
+// and before Tokei is given a path.
+const PRE_ANALYSIS_EXCLUDED_EXTENSIONS: &[&str] = &[
+    // Subtitles and timed text.
+    "srt", "vtt", "ass", "ssa", "sub", "sbv", "lrc", "smi", "scc", "stl",
+    "ttml", "dfxp", "idx", "sup", "mpl", "cap", "rt", "jss", "aqt",
+    // Video.
+    "mp4", "m4v", "mkv", "mov", "avi", "webm", "wmv", "flv", "mpeg",
+    "mpg", "mpe", "3gp", "3g2", "m2ts", "vob", "ogv",
+    // Audio.
+    "mp3", "wav", "flac", "aac", "ogg", "oga", "m4a", "wma", "aiff",
+    "aif", "opus", "amr", "mid", "midi", "weba",
+    // Images and design assets.
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico",
+    "icns", "heic", "heif", "avif", "raw", "dng", "psd", "ai", "xcf",
+    "kra", "blend", "ase", "aseprite",
+    // Documents and office exports.
+    "pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx",
+    "odp", "rtf", "epub",
+    // Archives, disk images and packages.
+    "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "lz4", "cab",
+    "iso", "dmg", "img", "msi", "appx", "msix", "apk", "aab", "jar", "war",
+    // Fonts.
+    "ttf", "otf", "woff", "woff2", "eot",
+    // Generic text dumps and data exports that are not source inputs.
+    "txt", "log", "logs", "out", "err", "trace", "dump", "csv", "tsv",
+];
+
+fn extension_lowercase(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+}
+
+fn is_metadata_only_manifest(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("requirements.txt"))
+}
+
+fn is_pre_analysis_excluded(path: &Path) -> bool {
+    let name = path.file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+
+    // CMakeLists.txt is a recognised build script, not an arbitrary text file.
+    if name.eq_ignore_ascii_case("CMakeLists.txt") {
+        return false;
+    }
+    extension_lowercase(path)
+        .is_some_and(|extension| PRE_ANALYSIS_EXCLUDED_EXTENSIONS.contains(&extension.as_str()))
+}
+
+fn is_tokei_extension_or_name(path: &Path) -> bool {
+    if is_pre_analysis_excluded(path) || is_metadata_only_manifest(path) {
+        return false;
+    }
+
+    if let Some(extension) = extension_lowercase(path) {
+        if LanguageType::from_file_extension(&extension).is_some() {
+            return true;
+        }
+    }
+
+    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(name.as_str(), "makefile" | "gnumakefile" | "dockerfile" | "containerfile" | "justfile" | "cmakelists.txt")
+}
+
+fn normalize_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut clean = Vec::<PathBuf>::new();
+    for root in roots {
+        let path = root.canonicalize().unwrap_or(root);
+        if clean.iter().any(|existing| path.starts_with(existing)) {
+            continue;
+        }
+        clean.retain(|existing| !existing.starts_with(&path));
+        clean.push(path);
+    }
+    clean.sort();
+    clean
+}
+
+fn should_visit(entry: &DirEntry) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        return !SKIP_DIRS.contains(&name.as_str());
+    }
+    true
+}
+
+fn marker_for_file(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let marker = match name.as_str() {
+        "cargo.toml" => "Cargo manifest",
+        "pyproject.toml" => "Python project manifest",
+        "setup.py" | "setup.cfg" => "Python packaging manifest",
+        "requirements.txt" | "uv.lock" | "poetry.lock" => "Python dependency manifest",
+        "pipfile" | "pipfile.lock" => "Pipenv manifest",
+        "go.mod" | "go.work" => "Go module / workspace",
+        "package.json" | "pnpm-workspace.yaml" => "Node.js manifest / workspace",
+        "deno.json" | "deno.jsonc" => "Deno manifest",
+        "bun.lock" | "bun.lockb" => "Bun lockfile",
+        "wails.json" | "wails.toml" => "Wails configuration",
+        "project.godot" => "Godot project",
+        "cmakelists.txt" => "CMake project",
+        "meson.build" => "Meson project",
+        "makefile" | "gnumakefile" => "Make project",
+        "pubspec.yaml" => "Dart / Flutter manifest",
+        "composer.json" => "Composer manifest",
+        "gemfile" => "Ruby manifest",
+        "mix.exs" => "Elixir manifest",
+        "rebar.config" => "Erlang manifest",
+        "pom.xml" => "Maven manifest",
+        "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts" => "Gradle manifest",
+        "package.swift" => "Swift package manifest",
+        _ if ext == "csproj" => ".NET C# project",
+        _ if ext == "fsproj" => ".NET F# project",
+        _ if ext == "vbproj" => ".NET Visual Basic project",
+        _ if ext == "sln" || ext == "slnx" => ".NET solution",
+        _ if ext == "xcodeproj" => "Xcode project",
+        _ if ext == "xcworkspace" => "Xcode workspace",
+        _ => return None,
+    };
+    Some(marker.to_owned())
+}
+
+fn project_kind(markers: &[String]) -> String {
+    let joined = markers.join(" ").to_lowercase();
+    if joined.contains("wails") { "Wails desktop application".into() }
+    else if joined.contains("godot") { "Godot game project".into() }
+    else if joined.contains("python") || joined.contains("pipenv") { "Python project".into() }
+    else if joined.contains("go module") { "Go project".into() }
+    else if joined.contains("cargo") { "Rust project".into() }
+    else if joined.contains("node.js") || joined.contains("deno") || joined.contains("bun") { "JavaScript / TypeScript project".into() }
+    else if joined.contains(".net") { ".NET application".into() }
+    else if joined.contains("gradle") || joined.contains("maven") { "JVM / Android project".into() }
+    else if joined.contains("flutter") || joined.contains("dart") { "Dart / Flutter project".into() }
+    else if joined.contains("cmake") || joined.contains("meson") || joined.contains("make project") { "Native / C-family project".into() }
+    else if joined.contains("swift") || joined.contains("xcode") { "Apple-platform project".into() }
+    else if joined.contains("html") { "Web project".into() }
+    else if joined.contains("loose source") { "Script / source collection".into() }
+    else { "Software project".into() }
+}
+
+fn detect_frameworks(project_path: &Path, markers: &[String]) -> Vec<String> {
+    let mut found = BTreeSet::<String>::new();
+    let lower_markers = markers.join(" ").to_lowercase();
+    if lower_markers.contains("wails") { found.insert("Wails".into()); }
+    if lower_markers.contains("godot") { found.insert("Godot".into()); }
+
+    let manifest_names = [
+        "package.json", "Cargo.toml", "go.mod", "pyproject.toml",
+        "Pipfile", "pubspec.yaml", "build.gradle", "build.gradle.kts", "wails.json",
+    ];
+    for name in manifest_names {
+        let path = project_path.join(name);
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        if meta.len() > 1024 * 1024 { continue; }
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let lower = text.to_lowercase();
+        let checks = [
+            ("react", "React"), ("next", "Next.js"), ("vue", "Vue"),
+            ("svelte", "Svelte"), ("@angular/core", "Angular"), ("vite", "Vite"),
+            ("tailwindcss", "Tailwind CSS"), ("electron", "Electron"),
+            ("@tauri-apps", "Tauri"), ("solid-js", "SolidJS"), ("astro", "Astro"),
+            ("nuxt", "Nuxt"), ("express", "Express"), ("fastify", "Fastify"),
+            ("nestjs", "NestJS"), ("remix", "Remix"),
+            ("django", "Django"), ("flask", "Flask"), ("fastapi", "FastAPI"),
+            ("starlette", "Starlette"), ("sqlalchemy", "SQLAlchemy"),
+            ("pyside6", "PySide6"), ("pyqt6", "PyQt6"), ("tkinter", "Tkinter"),
+            ("github.com/wailsapp/wails", "Wails"), ("github.com/gin-gonic/gin", "Gin"),
+            ("github.com/labstack/echo", "Echo"), ("github.com/gofiber/fiber", "Fiber"),
+            ("github.com/go-chi/chi", "Chi"), ("github.com/spf13/cobra", "Cobra"),
+            ("eframe", "egui / eframe"), ("iced", "Iced"), ("slint", "Slint"),
+            ("tauri", "Tauri"), ("tokio", "Tokio"), ("rayon", "Rayon"),
+            ("bevy", "Bevy"), ("axum", "Axum"), ("actix-web", "Actix Web"),
+            ("wgpu", "wgpu"), ("serde", "Serde"), ("flutter", "Flutter"),
+            ("compose", "Jetpack Compose"),
+        ];
+        for (needle, label) in checks {
+            if contains_manifest_identifier(&lower, needle) {
+                found.insert(label.to_owned());
+            }
+        }
+    }
+
+    if project_path.join("vite.config.ts").exists() || project_path.join("vite.config.js").exists() {
+        found.insert("Vite".into());
+    }
+    if project_path.join("tailwind.config.js").exists() || project_path.join("tailwind.config.ts").exists() {
+        found.insert("Tailwind CSS".into());
+    }
+    found.into_iter().collect()
+}
+
+fn contains_manifest_identifier(text: &str, identifier: &str) -> bool {
+    text.match_indices(identifier).any(|(start, matched)| {
+        let end = start + matched.len();
+        let is_boundary = |character: Option<char>| {
+            character.map(|ch| !(ch.is_ascii_alphanumeric() || ch == '_')).unwrap_or(true)
+        };
+        is_boundary(text[..start].chars().next_back()) && is_boundary(text[end..].chars().next())
+    })
+}
+
+fn analyse_project_files(files: &[FileEntry]) -> (Vec<LanguageStat>, Vec<FileCodeStat>) {
+    let analysis_files: Vec<&FileEntry> = files.iter()
+        .filter(|file| file.analysis_eligible)
+        .collect();
+    if analysis_files.is_empty() { return (Vec::new(), Vec::new()); }
+    let paths: Vec<PathBuf> = analysis_files.iter().map(|file| file.path.clone()).collect();
+    let file_sizes: HashMap<PathBuf, u64> = analysis_files.iter()
+        .map(|file| (file.path.clone(), file.size))
+        .collect();
+    let mut languages = Languages::new();
+    languages.get_statistics(&paths, &[], &Config::default());
+
+    let mut result = Vec::new();
+    let mut per_file = BTreeMap::<PathBuf, FileCodeStat>::new();
+    for (language_type, language) in languages.iter() {
+        let name = format!("{language_type:?}");
+        let summarised = language.summarise();
+        let bytes = language.reports.iter()
+            .map(|report| file_sizes.get(&report.name).copied().unwrap_or(0))
+            .sum();
+
+        // Preserve file-level Tokei reports. `summarise()` includes embedded
+        // language blobs, so a mixed HTML/CSS/JS file still receives one useful
+        // physical-file ranking rather than several duplicated rows.
+        if is_primary_language(&name) {
+            for report in &language.reports {
+                let file_stats = report.stats.summarise();
+                if file_stats.code == 0 { continue; }
+                let file_stat = FileCodeStat {
+                    path: report.name.clone(),
+                    language: name.clone(),
+                    code_lines: file_stats.code,
+                    total_lines: file_stats.code + file_stats.comments + file_stats.blanks,
+                    bytes: file_sizes.get(&report.name).copied().unwrap_or(0),
+                };
+                let replace = per_file.get(&report.name)
+                    .map(|current| file_stat.code_lines > current.code_lines)
+                    .unwrap_or(true);
+                if replace {
+                    per_file.insert(report.name.clone(), file_stat);
+                }
+            }
+        }
+
+        let stat = LanguageStat {
+            name,
+            files: language.reports.len(),
+            code_lines: summarised.code,
+            comment_lines: summarised.comments,
+            blank_lines: summarised.blanks,
+            bytes,
+            projects_using: 0,
+            projects_dominant: 0,
+        };
+        if stat.files > 0 || stat.code_lines > 0 {
+            result.push(stat);
+        }
+    }
+    result.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.name.cmp(&b.name)));
+
+    let mut largest_files: Vec<FileCodeStat> = per_file.into_values().collect();
+    largest_files.sort_by(|a, b| b.code_lines.cmp(&a.code_lines).then_with(|| a.path.cmp(&b.path)));
+    largest_files.truncate(MAX_LARGEST_FILES_PER_PROJECT);
+
+    (result, largest_files)
+}
+
+fn aggregate_languages(projects: &[ProjectInfo]) -> Vec<LanguageStat> {
+    let mut totals = BTreeMap::<String, LanguageStat>::new();
+    for project in projects {
+        for language in &project.languages {
+            let total = totals.entry(language.name.clone()).or_insert_with(|| LanguageStat {
+                name: language.name.clone(), ..LanguageStat::default()
+            });
+            total.files += language.files;
+            total.code_lines += language.code_lines;
+            total.comment_lines += language.comment_lines;
+            total.blank_lines += language.blank_lines;
+            total.bytes = total.bytes.saturating_add(language.bytes);
+            total.projects_using += 1;
+        }
+        if let Some(dominant) = &project.dominant_language {
+            if let Some(total) = totals.get_mut(dominant) {
+                total.projects_dominant += 1;
+            }
+        }
+    }
+    let mut result: Vec<LanguageStat> = totals.into_values().collect();
+    result.sort_by(|a, b| b.projects_using.cmp(&a.projects_using)
+        .then_with(|| b.code_lines.cmp(&a.code_lines))
+        .then_with(|| a.name.cmp(&b.name)));
+    result
+}
+
+fn aggregate_frameworks(projects: &[ProjectInfo]) -> Vec<(String, usize)> {
+    let mut counts = BTreeMap::<String, usize>::new();
+    for project in projects {
+        for framework in &project.frameworks {
+            *counts.entry(framework.clone()).or_default() += 1;
+        }
+    }
+    let mut result: Vec<(String, usize)> = counts.into_iter().collect();
+    result.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    result
+}
+
+fn is_primary_language(name: &str) -> bool {
+    !matches!(name.to_lowercase().as_str(),
+        "markdown"|"json"|"json5"|"toml"|"yaml"|"xml"|"csv"|"ini"|"properties"|
+        "text"|"rst"|"asciidoc"|"git config"|"gitignore"|"editorconfig"|"dotenv"|
+        "dockerfile"|"makefile"|"cmake"|"moduledef"|"licenses"
+    )
+}
+
+fn find_git_root(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find(|ancestor| ancestor.join(".git").exists()).map(Path::to_path_buf)
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_secs()).unwrap_or(0)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_analysis_filter_keeps_source_web_config_and_markdown_files() {
+        for path in [
+            "main.py", "main.rs", "server.go", "script.PS1", "frontend.css", "frontend.ts",
+            "index.html", "manifest.json", "config.yaml", "README.md", "Makefile",
+            "CMakeLists.txt",
+        ] {
+            let path = Path::new(path);
+            assert!(!is_pre_analysis_excluded(path), "unexpected exclusion: {}", path.display());
+            assert!(is_tokei_extension_or_name(path), "expected Tokei input: {}", path.display());
+        }
+        assert!(!is_pre_analysis_excluded(Path::new("frontend.mts")));
+        assert!(!is_pre_analysis_excluded(Path::new("frontend.cts")));
+    }
+
+    #[test]
+    fn pre_analysis_filter_rejects_subtitles_media_documents_and_generic_text() {
+        for path in [
+            "btitles.srt", "captions.vtt", "subtitles.ass", "movie.mp4", "clip.mkv",
+            "song.mp3", "recording.wav", "photo.png", "cover.webp", "scan.pdf",
+            "book.docx", "archive.7z", "font.woff2", "notes.txt", "debug.log", "export.csv",
+        ] {
+            let path = Path::new(path);
+            assert!(is_pre_analysis_excluded(path), "expected exclusion: {}", path.display());
+            assert!(!is_tokei_extension_or_name(path), "excluded path reached Tokei: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn requirements_txt_is_metadata_only_and_never_sent_to_tokei() {
+        let path = Path::new("requirements.txt");
+        assert!(is_metadata_only_manifest(path));
+        assert!(is_pre_analysis_excluded(path));
+        assert!(!is_tokei_extension_or_name(path));
+        assert_eq!(marker_for_file(path).as_deref(), Some("Python dependency manifest"));
+    }
+
+    #[test]
+    fn drive_roots_are_detected_without_treating_normal_folders_as_roots() {
+        assert!(is_drive_root_path(Path::new(r"D:\")));
+        assert!(is_drive_root_path(Path::new(r"C:\")));
+        assert!(is_drive_root_path(Path::new(r"\\?\D:\")));
+        assert!(!is_drive_root_path(Path::new(r"D:\Projects")));
+    }
+
+    #[test]
+    fn project_fingerprint_is_stable_and_changes_with_file_metadata() {
+        let file = FileEntry {
+            path: PathBuf::from(r"D:\Projects\App\main.rs"),
+            size: 128,
+            modified_unix: Some(100),
+            modified_nanos: Some(100_000_000_123),
+            analysis_eligible: true,
+        };
+        let first = fingerprint_files(std::slice::from_ref(&file), &["Cargo manifest".to_owned()]);
+        let second = fingerprint_files(std::slice::from_ref(&file), &["Cargo manifest".to_owned()]);
+        assert_eq!(first, second);
+
+        let changed_size = FileEntry { size: 129, ..file.clone() };
+        let third = fingerprint_files(&[changed_size], &["Cargo manifest".to_owned()]);
+        assert_ne!(first, third);
+
+        let changed_timestamp = FileEntry { modified_nanos: Some(100_000_000_124), ..file };
+        let fourth = fingerprint_files(&[changed_timestamp], &["Cargo manifest".to_owned()]);
+        assert_ne!(first, fourth);
+    }
+
+    #[test]
+    fn recognises_common_project_manifests() {
+        assert_eq!(marker_for_file(Path::new("/workspace/app/Cargo.toml")).as_deref(), Some("Cargo manifest"));
+        assert_eq!(marker_for_file(Path::new("/workspace/app/go.mod")).as_deref(), Some("Go module / workspace"));
+        assert_eq!(marker_for_file(Path::new("/workspace/app/pyproject.toml")).as_deref(), Some("Python project manifest"));
+        assert_eq!(marker_for_file(Path::new("/workspace/app/package.json")).as_deref(), Some("Node.js manifest / workspace"));
+        assert_eq!(marker_for_file(Path::new("/workspace/downloads/index.html")), None);
+    }
+
+    #[test]
+    fn dominant_language_excludes_docs_and_configuration_but_keeps_markup() {
+        assert!(is_primary_language("Python"));
+        assert!(is_primary_language("HTML"));
+        assert!(is_primary_language("CSS"));
+        assert!(is_primary_language("PowerShell"));
+        assert!(!is_primary_language("Markdown"));
+        assert!(!is_primary_language("JSON"));
+        assert!(!is_primary_language("TOML"));
+    }
+
+    #[test]
+    fn manifest_identifier_matching_avoids_substring_false_positives() {
+        assert!(contains_manifest_identifier("{\"react-dom\": \"^19\"}", "react"));
+        assert!(!contains_manifest_identifier("{\"preact\": \"^10\"}", "react"));
+        assert!(!contains_manifest_identifier("{\"vitest\": \"^3\"}", "vite"));
+    }
+
+    #[test]
+    fn language_presence_and_dominance_are_separate_metrics() {
+        let mut first = ProjectInfo::default();
+        first.dominant_language = Some("Go".to_owned());
+        first.languages = vec![
+            LanguageStat { name: "Python".to_owned(), code_lines: 20, ..LanguageStat::default() },
+            LanguageStat { name: "Go".to_owned(), code_lines: 200, ..LanguageStat::default() },
+        ];
+        let mut second = ProjectInfo::default();
+        second.dominant_language = Some("Python".to_owned());
+        second.languages = vec![
+            LanguageStat { name: "Python".to_owned(), code_lines: 80, ..LanguageStat::default() },
+        ];
+
+        let totals = aggregate_languages(&[first, second]);
+        let python = totals.iter().find(|language| language.name == "Python").unwrap();
+        let go = totals.iter().find(|language| language.name == "Go").unwrap();
+        assert_eq!(python.projects_using, 2);
+        assert_eq!(python.projects_dominant, 1);
+        assert_eq!(go.projects_using, 1);
+        assert_eq!(go.projects_dominant, 1);
+    }
+
+    #[test]
+    fn classifies_wails_before_its_underlying_languages() {
+        let markers = vec!["Go module".to_owned(), "Wails configuration".to_owned()];
+        assert_eq!(project_kind(&markers), "Wails desktop application");
+    }
+}

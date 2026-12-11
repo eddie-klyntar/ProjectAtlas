@@ -1,0 +1,5 @@
+# ProjectAtlas targets the native Windows GNU-LLVM host toolchain.
+# This linker configuration is for the no-external-C-toolchain mode documented by rustc.
+# The selected Rust toolchain must include the rust-mingw component.
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"

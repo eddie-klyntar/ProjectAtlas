@@ -1,65 +1,244 @@
-# ProjectAtlas
+# ProjectAtlas 0.1.3.3
 
-**Explore your code. Understand your ecosystem.**
+**A local-first development ecosystem observatory built with Rust and egui.**
 
-ProjectAtlas is a local-first Windows desktop application for discovering software projects and analysing the technologies across your development workspace. It is written in Rust and uses egui for its native-rendered interface—no embedded WebView.
+ProjectAtlas scans folders you explicitly select and inventories discovered projects, languages, frameworks, source files, code-line totals, and Git repositories. It is read-only: it never modifies, moves, or deletes the files it scans.
 
-## Features
+## What is in 0.1.3.3
 
-- Discover projects from selected scan roots using common manifests and project signatures.
-- Analyse 150+ languages using [Tokei](https://github.com/XAMPPRocky/tokei).
-- Compare language presence, dominant language per project, and code-line totals as separate metrics.
-- Identify common frameworks and Git repositories.
-- Rank the largest source files by code lines.
-- Filter non-source assets before analysis, so subtitle, media, document, archive, font, log, generic TXT, and other excluded files are not opened or passed to Tokei.
-- Export project inventories to CSV and scan snapshots to JSON.
-- Keep scanning local and read-only. ProjectAtlas does not modify, move, or delete scanned files.
+- Pre-analysis extension filtering that keeps source, web/markup, configuration and Markdown inputs while skipping subtitles, media, documents, archives, fonts, generic TXT/log files, and other non-source assets before Tokei.
+- A visible count of files rejected by the pre-analysis filter or existing 8 MiB input limit.
+- Scrollable page workspace with a pinned page header and status strip.
+- Workspace-wide **Largest Source Files** spotlight, ranked by Tokei code lines.
 
-## File-analysis policy (0.1.3.3)
+- Native desktop GUI built with `eframe` / `egui` (no WebView, no HTML frontend).
+- Tokei 15 language analysis (150+ language definitions).
+- Language-presence ranking: a project is counted once for every language it contains.
+- Dominant-language ranking: each project contributes at most one primary language, selected by Tokei code-line totals.
+- Basic project discovery from common manifests and entry points (Rust, Python, Go, JavaScript/TypeScript, Wails, .NET, Gradle/Maven, Godot, Dart/Flutter, C/C++, Swift, Ruby, PHP, Elixir, and others).
+- Basic framework signature detection from bounded text reads.
+- Nested-project ownership: each scanned file is assigned to its nearest detected project root, preventing parent workspaces and nested projects from double-counting the same file.
+- Git repository detection by checking `.git` metadata in project ancestors.
+- Project catalogue, project profile, language rankings, frameworks, repository list, scan-root settings.
+- JSON snapshot and CSV project export.
+- Local JSON persistence in the user's application-data directory.
 
-Source code, web/markup, configuration, and Markdown files remain eligible for analysis. Subtitle formats, video/audio/image assets, office/PDF documents, archives, fonts, generic `.txt` files, and logs are filtered by extension before file contents are read. The filter is intentionally hard-coded in this release; user-configurable classification rules are a future enhancement.
+## Important counting rules
 
-## Build on Windows
+1. **Projects using a language**: a project is counted once for every language present. These values overlap and need not sum to the total project count.
+2. **Dominant projects**: each project contributes at most one dominant language, selected by the highest Tokei source-code line count. Documentation and common configuration/data formats are excluded; HTML and CSS remain eligible.
+3. **Code lines**: Tokei's language-aware count of code lines. It is not the same as total physical lines or file size.
+4. **Indexed source footprint**: logical bytes for recognised source, markup, configuration and manifest files. It excludes unrelated binary assets, ignored dependency/build folders and NTFS allocation overhead.
 
-ProjectAtlas currently targets the Rust GNU-LLVM host toolchain:
+## Scanner exclusions
+
+The scanner uses parallel traversal, respects Git ignore files and skips common generated, system and dependency folders by default, including `.git`, `node_modules`, `target`, `dist`, `build`, `out`, `.venv`, `venv`, `__pycache__`, `.idea`, `.vs`, `bin`, `obj`, `.gradle`, `.dart_tool`, `.next`, `.nuxt`, `.turbo`, `.cache`, `.cargo`, `.rustup`, `.npm`, `.nuget`, `.m2`, `vendor`, `Pods`, Windows system folders and common test/type-check caches. Whole-drive roots require confirmation. Recognised files larger than 8 MiB are excluded from code analysis.
+
+## Windows toolchain: GNU-LLVM host
+
+This project is configured for `x86_64-pc-windows-gnullvm` and `rust-lld`. The GNULLVM target is Tier 2 with host tools. A pure-Rust build can avoid installing a complete external C/C++ toolchain, but the linker still needs Windows import libraries referenced by dependencies. Dependencies that compile native C/C++ may require an additional compatible toolchain.
+
+Official Rust reference: <https://doc.rust-lang.org/rustc/platform-support/windows-gnullvm.html>
+
+### Install the dedicated host toolchain
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-gnullvm --profile minimal --component rust-analyzer --component clippy --component rustfmt --component rust-mingw
 ```
 
-Verify that `rustc +stable-x86_64-pc-windows-gnullvm -vV` reports:
+Verify the host:
 
+```powershell
+rustc +stable-x86_64-pc-windows-gnullvm -vV
 ```
+
+The output must include:
+
+```text
 host: x86_64-pc-windows-gnullvm
 ```
 
-Set up the required Windows import libraries:
+### Set up the required Windows import libraries
+
+The tested dependency graph requires these GNU-format Windows import libraries:
+
+- `libbcrypt.a`
+- `libadvapi32.a`
+- `libopengl32.a`
+- `libshell32.a`
+- `libgdi32.a`
+
+The setup helper downloads the official LLVM-MinGW UCRT x64 release archive, extracts only missing import-library files, verifies the GitHub SHA-256 digest when available, and removes the temporary archive. It does **not** install the LLVM-MinGW compiler, GCC, MSYS2, or a complete MinGW environment.
+
+Run:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\setup-import-libs.ps1
 ```
 
-Build the release executable:
+The files are placed in:
+
+```text
+D:\Tools\ProjectAtlas\gnullvm-import-libs\
+```
+
+If you choose another location, update `$ImportLibDir` in `scripts\build.ps1` and `scripts\setup-import-libs.ps1`.
+
+### Build
+
+The standard build command performs the release build only. It does not run `cargo check` first, avoiding an additional development-profile artifact tree.
 
 ```powershell
 .\scripts\build.ps1
 ```
 
-The executable is written to `target\release\project-atlas.exe`.
+To run the optional development check as well:
 
-To copy it into `dist\ProjectAtlas.exe` and remove generated build artifacts afterward:
+```powershell
+.\scripts\build.ps1 -Check
+```
+
+The release executable is written to `target\release\project-atlas.exe`.
+
+### Package and reclaim build storage
+
+After a successful release build:
 
 ```powershell
 .\scripts\package.ps1 -CleanBuildArtifacts
 ```
 
-The Rust toolchain and Cargo registry cache are shared across projects. The per-project `target` directory contains generated build outputs and can be cleaned after packaging.
+This copies the executable to `dist\ProjectAtlas.exe` and then runs `cargo clean`, deleting this project's entire `target` directory. It preserves the packaged executable, Cargo's shared registry/source cache, the Rust toolchain, and the separately stored import libraries.
 
-## Current scope
+To package without cleaning build outputs, omit `-CleanBuildArtifacts`.
 
-ProjectAtlas is an early-stage observatory, not a complete static-analysis or dependency-resolution suite. Framework detection is signature-based, project recognition uses known manifests and heuristics, and broad scan roots can still take time to enumerate. The scanner uses parallel CPU work and reuses cached analysis for unchanged projects. GPU compute is not currently used for scanning; the GPU-backed OpenGL renderer is for the interface.
+## Storage notes
 
-## License
+Cargo's shared cache lives under `%USERPROFILE%\.cargo`; the Rust toolchain lives under `%USERPROFILE%\.rustup`. Those are reusable across projects and should not be deleted for ordinary ProjectAtlas cleanup.
 
-MIT. Third-party dependencies retain their respective licenses.
+Compiled artifacts live under this project's `target` directory. Debug and release profiles have separate outputs. Use the release-only build command to avoid generating the debug tree during routine packaging, and use `scripts\package.ps1 -CleanBuildArtifacts` after packaging when you want to reclaim all generated build storage.
+
+The development profile disables debug symbols and incremental compilation to keep optional checks smaller. Running `cargo check` or a debug build will still create a `target\debug` directory.
+
+## Current limitations / next milestones
+
+0.1.3.1 continues the first functional foundation, not a full static-analysis suite.
+
+- Framework detection is signature-based and does not resolve every package manager's dependency graph.
+- Project detection uses known manifests / entry points; heuristic-only projects may be grouped as loose source collections.
+- Git detection is repository-presence detection, not commit/branch/status analytics.
+- Incremental project-analysis reuse is available; duplicate project comparison and historical time series are not yet implemented.
+- Directory traversal is parallel and project statistics are calculated after discovery; a very broad drive scan can still take time because every eligible directory must be enumerated. The incremental cache avoids repeating Tokei analysis for unchanged projects, but it does not eliminate directory enumeration.
+- Storage totals are logical file sizes and do not include NTFS allocation overhead, alternate streams, or excluded dependency/build directories.
+
+## Licence
+
+MIT. Third-party crates retain their respective licences.
+
+
+## 0.1.3 scanning and interface updates
+
+- Parallel directory traversal with periodic progress messages and a cancel action.
+- Restricts language analysis to recognised source, markup, configuration and project-manifest files instead of storing every asset in the scanned tree.
+- Skips additional dependency stores and common system/cache directories, including `.cargo` and `.rustup`.
+- Caps individual analysed files at 8 MiB to avoid spending time on huge generated or bundled files.
+- Drive-root scans now require an explicit confirmation; focused development roots are recommended.
+- Long scans can be cancelled; an interrupted scan does not overwrite the previous successful snapshot.
+- Previous 0.1.2 snapshots are ignored once so the new source-only statistics are rebuilt consistently.
+- The empty-state overview has been redesigned around first-run actions and scan-scope guidance.
+
+The file count and byte footprint now describe indexed source/project files, not every binary asset in the directory tree.
+
+
+## 0.1.3.1 performance update
+
+- Traversal uses up to 12 CPU workers (bounded by the logical processors reported to Rust).
+- Project-level Tokei analysis runs in a dedicated Rayon worker pool, allowing independent projects to be analysed concurrently.
+- File sizes are reused from traversal metadata; the language-analysis stage no longer performs a second metadata lookup for every Tokei report.
+- Unchanged project profiles are reused from the previous snapshot when their sorted file-path / size / modified-time fingerprint and project markers match.
+- The first scan after upgrading from 0.1.2 / 0.1.3 will re-analyse projects once because older snapshots do not contain fingerprints. Later scans can reuse unchanged project results.
+- The Scan Settings page includes a one-shot **Force full source re-analysis** option. The cache fingerprint uses path, size and sub-second modified-time metadata; use a full re-analysis if a file may have changed without a corresponding metadata change.
+- Known local SDK/module caches such as `Typewriter-Phase0Cache`, `go-modules`, `gomodcache`, and `go-build`, plus common IDE distribution folders such as `PyCharm` and `IntelliJ`, are excluded by default. They are dependency stores, not independent projects.
+- A whole-drive scan no longer creates one enormous synthetic project from every unowned source-like file. Those files are counted as **unassigned source files** in the scan footprint. Add a narrower folder as a separate root to inventory a collection of loose scripts.
+- A broad folder containing more than 5,000 unassigned source-like files is not collapsed into one synthetic project. It is reported as unassigned instead.
+- A stray `index.html` at the top level of a drive container (for example, `D:\Downloads`) no longer causes the entire container to be classified as a web project. Static web projects can still be detected when an entry point has nearby CSS, JavaScript, `src`, or `assets` evidence.
+- Extended Windows drive-root paths (`\\?\D:\`) are recognised correctly for the whole-drive confirmation and unassigned-file handling.
+
+### CPU and GPU behaviour
+
+ProjectAtlas already uses the OpenGL / Glow renderer for its interface. The GPU can accelerate UI drawing when the graphics driver exposes hardware OpenGL, but this is separate from scanning.
+
+The scanner intentionally uses parallel CPU workers. Directory enumeration, NTFS metadata queries, and opening many small files are filesystem / I/O operations; moving them to a GPU would not make those operations execute on the GPU. Uploading individual source files to GPU memory for Tokei's language-aware parsing would add transfer and dispatch overhead and is not justified by the current workload. No fake GPU-scan toggle is provided.
+
+The current scan acceleration strategy is therefore:
+
+1. Parallel filesystem traversal.
+2. Parallel project-level language analysis.
+3. Avoided duplicate metadata queries.
+4. Reuse of unchanged project analysis across subsequent scans.
+5. Explicit exclusion of known dependency caches and broad unowned-file collections.
+
+The GPU remains available to the OpenGL interface renderer. A dedicated GPU-compute backend should only be considered for a future, independently benchmarked task that is genuinely compute-bound (not directory enumeration).
+
+### Upgrade from 0.1.2 / 0.1.3
+
+Extract the 0.1.3.1 source package over the existing `ProjectAtlas` project folder and overwrite source files. Preserve the existing `.cargo` directory, `Cargo.lock`, `target` directory, Rust installation, and `D:\Tools\ProjectAtlas\gnullvm-import-libs` folder. The package version in Cargo is `0.1.4` (the user-facing release label is `0.1.3.1`) so Cargo records the source update as a newer package version.
+
+Build with:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\build.ps1
+```
+
+Run with:
+
+```powershell
+.\target\release\project-atlas.exe
+```
+
+After verifying the application:
+
+```powershell
+.\scripts\package.ps1 -CleanBuildArtifacts
+```
+
+The first 0.1.3.1 scan after upgrading from 0.1.2 re-analyses old projects once. The following scan can reuse unchanged project analyses. It still walks enabled roots to detect new, removed, or changed files; metadata caching does not eliminate the filesystem enumeration phase.
+
+## 0.1.3.2 usability and file-level code spotlight
+
+- Wrapped page content in a bounded vertical scroll area. The header and status strip remain visible while long pages, including Overview, can scroll normally.
+- Added a **Largest Source Files** overview panel, ranked by Tokei non-blank, non-comment code lines. Each row shows the file name, project, path, language, and code-line count; file size and total physical line count are retained in the snapshot for later detail views.
+- Each project retains only its top 12 source files by code-line count; the overview combines those bounded lists to show the workspace-wide top 12 without storing an unbounded list of every file.
+- File-level reports come from Tokei's own per-file reports. Embedded code blobs are summarised into one physical-file ranking row, and documentation / data-only formats are excluded from this source-code ranking.
+- Snapshot schema increments to version 4. The first scan after upgrading re-analyses project files once to populate per-file line counts; subsequent scans can reuse the new cached project results when metadata fingerprints are unchanged.
+- Visual changes are intentionally incremental: improved content flow and a structured file spotlight, without introducing a new navigation system or a large collection of extra dashboard widgets.
+
+### Upgrade from 0.1.3.1
+
+Extract this source package over the existing `D:\projectatlas\ProjectAtlas` folder and overwrite source files. Preserve `.cargo`, `Cargo.lock`, `D:\Tools\ProjectAtlas\gnullvm-import-libs`, and existing scan configuration / snapshot data. Build with:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\build.ps1
+```
+
+Launch `target\release\project-atlas.exe`, then run **Scan Now** once. That migration scan must re-analyse the projects one time because the previous snapshot does not contain file-level LOC rankings. The previous snapshot is preserved until the new scan completes successfully.
+
+The Rust package version is `0.1.6`; the user-facing application version is `0.1.3.3`.
+
+
+
+## 0.1.3.3 pre-analysis file filtering
+
+- Added an explicit extension-based filter before file metadata collection and before any path is passed to Tokei.
+- Subtitles and timed-text formats (`.srt`, `.vtt`, `.ass`, `.ssa`, and related formats) are skipped.
+- Video, audio, image/design, document, archive, font, log/dump, generic `.txt`, and CSV/TSV files are skipped without opening their contents.
+- Source languages recognised by Tokei remain supported, as do HTML/CSS and other web/markup, JSON, YAML, TOML, INI, and Markdown inputs.
+- `requirements.txt` remains a filename-only Python project marker: its contents are not read and it is not passed to Tokei. `CMakeLists.txt` remains an explicit build-script exception.
+- Oversized recognised analysis files remain excluded by the existing 8 MiB cap.
+- Added a **Pre-filtered files** count to the existing scan-footprint panel.
+- Snapshot schema increments to version 5 so older cached project statistics are re-analysed once using the new input policy.
+
+The pre-filter is intentionally hard-coded in 0.1.3.3. User-configurable file-category rules are a later feature; this release is limited to establishing the filtering boundary and preserving current project/language detection behaviour.

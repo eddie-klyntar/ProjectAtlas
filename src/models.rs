@@ -1,0 +1,126 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanRoot {
+    pub path: PathBuf,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub roots: Vec<ScanRoot>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LanguageStat {
+    pub name: String,
+    pub files: usize,
+    pub code_lines: usize,
+    pub comment_lines: usize,
+    pub blank_lines: usize,
+    pub bytes: u64,
+    pub projects_using: usize,
+    pub projects_dominant: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FileCodeStat {
+    pub path: PathBuf,
+    pub language: String,
+    pub code_lines: usize,
+    pub total_lines: usize,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: String,
+    pub markers: Vec<String>,
+    pub frameworks: Vec<String>,
+    pub is_git: bool,
+    pub git_root: Option<PathBuf>,
+    pub is_collection: bool,
+    pub files: usize,
+    pub total_bytes: u64,
+    pub code_lines: usize,
+    pub dominant_language: Option<String>,
+    pub languages: Vec<LanguageStat>,
+    /// Highest-code-line source files within this project, retained for the workspace spotlight.
+    #[serde(default)]
+    pub largest_files: Vec<FileCodeStat>,
+    pub last_modified_unix: Option<u64>,
+    /// Stable metadata fingerprint used to reuse unchanged project analysis.
+    #[serde(default)]
+    pub scan_fingerprint: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScanSnapshot {
+    #[serde(default)]
+    pub schema_version: u32,
+    pub scanned_at_unix: u64,
+    pub scanned_roots: Vec<PathBuf>,
+    pub projects: Vec<ProjectInfo>,
+    pub languages: Vec<LanguageStat>,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub total_code_lines: usize,
+    pub repositories: usize,
+    pub framework_counts: Vec<(String, usize)>,
+    pub errors: Vec<String>,
+    /// Total scan wall-clock duration in milliseconds.
+    #[serde(default)]
+    pub scan_duration_ms: u64,
+    /// Number of filesystem entries visited during traversal.
+    #[serde(default)]
+    pub entries_visited: usize,
+    /// Files skipped by the pre-analysis extension filter or analysis size limit.
+    #[serde(default)]
+    pub excluded_files: usize,
+    /// Source-like files outside recognised project roots (not included in project totals).
+    #[serde(default)]
+    pub unassigned_files: usize,
+    /// Number of unchanged projects reused from the previous snapshot.
+    #[serde(default)]
+    pub cache_hits: usize,
+    /// Maximum worker threads used by traversal and analysis.
+    #[serde(default)]
+    pub worker_threads: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Projects,
+    Languages,
+    Frameworks,
+    Repositories,
+    Settings,
+}
+
+impl Page {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Projects => "Projects",
+            Self::Languages => "Languages",
+            Self::Frameworks => "Frameworks",
+            Self::Repositories => "Repositories",
+            Self::Settings => "Scan settings",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Overview => "A live map of your development ecosystem.",
+            Self::Projects => "Every discovered application, workspace and script collection.",
+            Self::Languages => "Language presence, code volume and dominant-language rankings.",
+            Self::Frameworks => "Frameworks and tools identified from project manifests.",
+            Self::Repositories => "Git repositories found inside your scan roots.",
+            Self::Settings => "Choose the folders ProjectAtlas is allowed to inspect.",
+        }
+    }
+}
