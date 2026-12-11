@@ -68,7 +68,7 @@ const MAX_SHEBANG_PROBE_BYTES: u64 = 256 * 1024;
 const PROGRESS_EVERY_ENTRIES: usize = 5_000;
 const MAX_LOOSE_COLLECTION_FILES: usize = 5_000;
 const MAX_LARGEST_FILES_PER_PROJECT: usize = 12;
-const SNAPSHOT_SCHEMA_VERSION: u32 = 7;
+const SNAPSHOT_SCHEMA_VERSION: u32 = 8;
 
 pub fn scan_roots(
     roots: Vec<PathBuf>,
@@ -83,8 +83,8 @@ pub fn scan_roots(
     }
 
     // Reuse per-project Tokei results when the filtered project file set and file
-    // metadata fingerprint and discovery relationships are unchanged. Schema 7 adds
-    // workspace/classification metadata, so earlier snapshots are rebuilt once.
+    // metadata fingerprint and discovery relationships are unchanged. Schema 8 adds
+    // structured dependency and technology intelligence, so earlier snapshots rebuild once.
     let previous_schema_version = previous.as_ref().map(|snapshot| snapshot.schema_version).unwrap_or(0);
     let previous_by_path: HashMap<PathBuf, ProjectInfo> = previous
         .map(|snapshot| snapshot.projects.into_iter().map(|project| (project.path.clone(), project)).collect())
@@ -2379,10 +2379,161 @@ mod tests {
     }
 
     #[test]
-    fn manifest_identifier_matching_avoids_substring_false_positives() {
-        assert!(contains_manifest_identifier("{\"react-dom\": \"^19\"}", "react"));
-        assert!(!contains_manifest_identifier("{\"preact\": \"^10\"}", "react"));
-        assert!(!contains_manifest_identifier("{\"vitest\": \"^3\"}", "vite"));
+    fn parses_npm_dependencies_by_group_and_matches_exact_package_names() {
+        let manifest = r#"{
+            "dependencies": {"react": "^19.0.0", "preact": "^10.0.0", "express": "^5"},
+            "devDependencies": {"vite": "^6", "vitest": "^3"},
+            "peerDependencies": {"@angular/core": "^19"}
+        }"#;
+        let mut dependencies = Vec::new();
+        parse_json_dependencies(manifest, &mut dependencies);
+        assert_eq!(dependencies.len(), 5);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "react" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "vite" && dependency.group == "development"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "@angular/core" && dependency.group == "peer"));
+
+        let mut technologies = BTreeMap::new();
+        for dependency in &dependencies {
+            for rule in TECHNOLOGY_RULES.iter().filter(|rule| {
+                rule.ecosystem == dependency.ecosystem && dependency_matches_rule(&dependency.name, rule.dependency)
+            }) {
+                record_technology(&mut technologies, rule.name, rule.category, "Declared", dependency.name.clone());
+            }
+        }
+        assert!(technologies.contains_key("react"));
+        assert!(technologies.contains_key("vite"));
+        assert!(technologies.contains_key("angular"));
+        assert!(!technologies.contains_key("preact"), "similar package names must not create false positives");
+    }
+
+    #[test]
+    fn parses_cargo_runtime_development_and_target_dependencies() {
+        let manifest = r#"
+[dependencies]
+tokio = "1.38"
+eframe = { version = "0.28", features = ["glow"] }
+
+[dev-dependencies]
+proptest = "1.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = "0.58"
+"#;
+        let mut dependencies = Vec::new();
+        parse_cargo_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "tokio" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "eframe" && dependency.version_requirement.as_deref() == Some("0.28")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "proptest" && dependency.group == "development"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "windows"));
+    }
+
+    #[test]
+    fn parses_python_pep508_and_optional_dependency_groups() {
+        let manifest = r#"
+[project]
+dependencies = ["FastAPI>=0.110", "SQLAlchemy[asyncio]>=2", "pre-commit"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+pydantic = "^2.0"
+"#;
+        let mut dependencies = Vec::new();
+        parse_python_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "FastAPI" && dependency.version_requirement.as_deref() == Some(">=0.110")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "SQLAlchemy" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "pytest" && dependency.group == "optional:dev"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "pydantic" && dependency.group == "runtime"));
+        assert!(!dependencies.iter().any(|dependency| dependency.name == "python"));
+    }
+
+    #[test]
+    fn parses_go_direct_and_indirect_dependencies() {
+        let manifest = r#"
+module example.test/service
+
+go 1.23
+
+require (
+    github.com/gin-gonic/gin v1.10.0
+    github.com/example/helper v0.2.0 // indirect
+)
+require github.com/spf13/cobra v1.8.0
+"#;
+        let mut dependencies = Vec::new();
+        parse_go_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/gin-gonic/gin" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/example/helper" && dependency.group == "indirect"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "github.com/spf13/cobra"));
+    }
+
+    #[test]
+    fn parses_gradle_coordinates_and_dotnet_package_references() {
+        let gradle = r#"
+plugins { id("org.springframework.boot") version "3.3.0" }
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-web:3.3.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10")
+}
+"#;
+        let mut dependencies = Vec::new();
+        parse_gradle_dependencies(gradle, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.springframework.boot:spring-boot-starter-web" && dependency.version_requirement.as_deref() == Some("3.3.0")));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.junit.jupiter:junit-jupiter" && dependency.group == "test"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "org.springframework.boot" && dependency.group == "plugin"));
+
+        let csproj = r#"<Project><ItemGroup><PackageReference Include="Avalonia" Version="11.0.0" /><PackageReference Include="Microsoft.EntityFrameworkCore"><Version>8.0.1</Version></PackageReference></ItemGroup></Project>"#;
+        let mut nuget = Vec::new();
+        parse_nuget_dependencies("App.csproj", csproj, &mut nuget);
+        assert!(nuget.iter().any(|dependency| dependency.name == "Avalonia" && dependency.version_requirement.as_deref() == Some("11.0.0")));
+        assert!(nuget.iter().any(|dependency| dependency.name == "Microsoft.EntityFrameworkCore" && dependency.version_requirement.as_deref() == Some("8.0.1")));
+    }
+
+    #[test]
+    fn parses_pub_dependencies_without_treating_sdk_keys_as_packages() {
+        let manifest = r#"
+name: sample
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.5.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  mocktail: ^1.0.0
+"#;
+        let mut dependencies = Vec::new();
+        parse_pub_dependencies(manifest, &mut dependencies);
+        assert!(dependencies.iter().any(|dependency| dependency.name == "flutter"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "flutter_riverpod" && dependency.group == "runtime"));
+        assert!(dependencies.iter().any(|dependency| dependency.name == "mocktail" && dependency.group == "development"));
+        assert!(!dependencies.iter().any(|dependency| dependency.name == "sdk"));
+    }
+
+    #[test]
+    fn technology_detection_uses_manifest_and_configuration_evidence() {
+        let workspace = TestWorkspace::new();
+        workspace.write("web/package.json", r#"{"dependencies":{"react":"^19"},"devDependencies":{"vite":"^6"}}"#);
+        workspace.write("web/vite.config.ts", "export default {};\n");
+        workspace.write("web/src/main.ts", "export const app = true;\n");
+        workspace.write("web/src/view.ts", "export const view = true;\n");
+
+        let snapshot = scan_test_workspace(workspace.path(), None);
+        let project = snapshot.projects.iter()
+            .find(|project| project.path == workspace.path().join("web"))
+            .expect("manifest-backed web project should be discovered");
+        assert!(project.dependencies.iter().any(|dependency| dependency.name == "react"));
+        assert!(project.dependencies.iter().any(|dependency| dependency.name == "vite"));
+        let react = project.technologies.iter().find(|technology| technology.name == "React").unwrap();
+        let vite = project.technologies.iter().find(|technology| technology.name == "Vite").unwrap();
+        assert!(react.confidence.contains("Declared"));
+        assert!(react.evidence.iter().any(|evidence| evidence.contains("package.json")));
+        assert!(vite.confidence.contains("Declared") && vite.confidence.contains("Configured"));
+        assert!(vite.evidence.iter().any(|evidence| evidence.contains("vite.config.ts")));
+        assert!(project.frameworks.contains(&"React".to_owned()));
+        assert!(project.frameworks.contains(&"Vite".to_owned()));
     }
 
     #[test]
@@ -2819,7 +2970,7 @@ mod tests {
         assert_eq!(snapshot.traversal_duration_ms, 0);
         assert_eq!(snapshot.project_grouping_duration_ms, 0);
         assert_eq!(snapshot.analysis_duration_ms, 0);
-        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 7);
+        assert_eq!(SNAPSHOT_SCHEMA_VERSION, 8);
 
         let legacy_project: ProjectInfo = serde_json::from_str(
             r#"{"name":"Legacy","path":"D:/Legacy","kind":"Rust project","markers":[],"frameworks":[],"is_git":false,"git_root":null,"is_collection":false,"files":1,"total_bytes":24,"code_lines":2,"dominant_language":"Rust","languages":[],"last_modified_unix":null}"#
