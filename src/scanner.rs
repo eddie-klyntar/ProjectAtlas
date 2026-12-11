@@ -1083,6 +1083,7 @@ mod tests {
             ("app/README.md", "# Fixture project\n"),
         ];
         let expected_bytes = accepted.iter()
+            .copied()
             .map(|(path, contents)| {
                 let full_path = workspace.path().join(path);
                 fs::create_dir_all(full_path.parent().unwrap()).unwrap();
@@ -1096,7 +1097,7 @@ mod tests {
             "movie.mp4", "audio.mp3", "cover.png", "manual.pdf", "spec.docx",
             "archive.zip", "font.woff2", "notes.txt", "trace.log", "export.csv",
         ];
-        for relative in filtered {
+        for relative in filtered.iter().copied() {
             workspace.write(&format!("app/{relative}"), "this must never reach Tokei\n");
         }
 
