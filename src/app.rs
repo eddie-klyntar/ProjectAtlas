@@ -43,8 +43,8 @@ impl ThemeFilter {
     fn matches(self, id: ThemeId, palette: &ThemePalette) -> bool {
         match self {
             Self::All => true,
-            Self::Dark => palette.is_dark && !matches!(id, ThemeId::HighContrastDark),
-            Self::Light => !palette.is_dark && !matches!(id, ThemeId::HighContrastLight),
+            Self::Dark => palette.is_dark,
+            Self::Light => !palette.is_dark,
             Self::HighContrast => matches!(id, ThemeId::HighContrastDark | ThemeId::HighContrastLight),
         }
     }
@@ -2310,8 +2310,13 @@ mod project_catalogue_tests {
             ThemeFilter::HighContrast.matches(**id, &theme_palette(**id))
         }).count();
 
-        assert_eq!(ThemeId::ALL.len(), 25);
-        assert_eq!(dark + light + high_contrast, 25);
+        let all = ThemeId::ALL.iter().filter(|id| {
+            ThemeFilter::All.matches(**id, &theme_palette(**id))
+        }).count();
+
+        assert_eq!(all, 25);
+        assert_eq!(dark, 16);
+        assert_eq!(light, 9);
         assert_eq!(high_contrast, 2);
     }
 
