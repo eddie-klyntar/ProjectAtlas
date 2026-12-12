@@ -66,15 +66,53 @@ impl FontRole {
         }
     }
 
-    fn weight(self) -> u16 {
+    pub fn weight(self, config: &TypographyConfig) -> u16 {
         match self {
-            Self::Display => 700,
-            Self::Heading => 600,
-            Self::Body => 400,
-            Self::Interface => 500,
-            Self::Metrics => 600,
-            Self::Code => 400,
-            Self::Language => 500,
+            Self::Display => config.display_weight,
+            Self::Heading => config.heading_weight,
+            Self::Body => config.body_weight,
+            Self::Interface => config.interface_weight,
+            Self::Metrics => config.metrics_weight,
+            Self::Code => config.code_weight,
+            Self::Language => config.language_weight,
+        }
+    }
+
+    pub fn set_weight(self, config: &mut TypographyConfig, weight: u16) {
+        let weight = weight.clamp(100, 900);
+        match self {
+            Self::Display => config.display_weight = weight,
+            Self::Heading => config.heading_weight = weight,
+            Self::Body => config.body_weight = weight,
+            Self::Interface => config.interface_weight = weight,
+            Self::Metrics => config.metrics_weight = weight,
+            Self::Code => config.code_weight = weight,
+            Self::Language => config.language_weight = weight,
+        }
+    }
+
+    pub fn size(self, config: &TypographyConfig) -> f32 {
+        match self {
+            Self::Display => config.display_size,
+            Self::Heading => config.heading_size,
+            Self::Body => config.body_size,
+            Self::Interface => config.interface_size,
+            Self::Metrics => config.metrics_size,
+            Self::Code => config.code_size,
+            Self::Language => config.language_size,
+        }
+    }
+
+    pub fn set_size(self, config: &mut TypographyConfig, size: f32) {
+        let size = size.clamp(7.0, 64.0);
+        match self {
+            Self::Display => config.display_size = size,
+            Self::Heading => config.heading_size = size,
+            Self::Body => config.body_size = size,
+            Self::Interface => config.interface_size = size,
+            Self::Metrics => config.metrics_size = size,
+            Self::Code => config.code_size = size,
+            Self::Language => config.language_size = size,
         }
     }
 
@@ -314,6 +352,20 @@ pub struct TypographyConfig {
     pub language_family: String,
     pub scripts: ScriptFontConfig,
     pub scale: f32,
+    pub display_size: f32,
+    pub heading_size: f32,
+    pub body_size: f32,
+    pub interface_size: f32,
+    pub metrics_size: f32,
+    pub code_size: f32,
+    pub language_size: f32,
+    pub display_weight: u16,
+    pub heading_weight: u16,
+    pub body_weight: u16,
+    pub interface_weight: u16,
+    pub metrics_weight: u16,
+    pub code_weight: u16,
+    pub language_weight: u16,
     pub heading_tracking: f32,
     pub metric_tracking: f32,
     pub title_effect: TextEffect,
@@ -332,6 +384,20 @@ impl Default for TypographyConfig {
             language_family: "Manrope".to_owned(),
             scripts: ScriptFontConfig::default(),
             scale: 1.0,
+            display_size: 30.0,
+            heading_size: 24.0,
+            body_size: 13.0,
+            interface_size: 12.0,
+            metrics_size: 30.0,
+            code_size: 12.0,
+            language_size: 10.5,
+            display_weight: 700,
+            heading_weight: 600,
+            body_weight: 400,
+            interface_weight: 500,
+            metrics_weight: 600,
+            code_weight: 400,
+            language_weight: 500,
             heading_tracking: 0.15,
             metric_tracking: 0.2,
             title_effect: TextEffect::SoftShadow,
@@ -473,7 +539,7 @@ pub fn apply_typography(
             &mut definitions,
             catalog,
             role.family(config),
-            role.weight(),
+            role.weight(config),
             role.family_key(),
             &FontFamily::Proportional,
             &mut report.missing_families,
@@ -499,35 +565,35 @@ pub fn apply_typography(
     ctx.global_style_mut(|style| {
         style.text_styles.insert(
             TextStyle::Small,
-            FontId::new(9.0 * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
+            FontId::new(config.interface_size * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Body,
-            FontId::new(13.0 * scale, FontFamily::Name(FontRole::Body.family_key().into())),
+            FontId::new(config.body_size * scale, FontFamily::Name(FontRole::Body.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Button,
-            FontId::new(12.0 * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
+            FontId::new(config.interface_size * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Heading,
-            FontId::new(24.0 * scale, FontFamily::Name(FontRole::Heading.family_key().into())),
+            FontId::new(config.heading_size * scale, FontFamily::Name(FontRole::Heading.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Monospace,
-            FontId::new(12.0 * scale, FontFamily::Name(FontRole::Code.family_key().into())),
+            FontId::new(config.code_size * scale, FontFamily::Name(FontRole::Code.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Name("projectatlas-metric".into()),
-            FontId::new(30.0 * scale, FontFamily::Name(FontRole::Metrics.family_key().into())),
+            FontId::new(config.metrics_size * scale, FontFamily::Name(FontRole::Metrics.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Name("projectatlas-language".into()),
-            FontId::new(10.5 * scale, FontFamily::Name(FontRole::Language.family_key().into())),
+            FontId::new(config.language_size * scale, FontFamily::Name(FontRole::Language.family_key().into())),
         );
         style.text_styles.insert(
             TextStyle::Name("projectatlas-caption".into()),
-            FontId::new(9.0 * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
+            FontId::new(config.interface_size * scale, FontFamily::Name(FontRole::Interface.family_key().into())),
         );
     });
 
@@ -546,6 +612,8 @@ mod tests {
         assert_eq!(config.display_family, "Apparat");
         assert_eq!(config.body_family, "Manrope");
         assert_eq!(config.code_family, "Cascadia Code");
+        assert_eq!(config.display_weight, 700);
+        assert_eq!(config.body_size, 13.0);
         assert_ne!(FontRole::Display.family_key(), FontRole::Body.family_key());
         assert_ne!(FontRole::Metrics.family_key(), FontRole::Code.family_key());
     }
@@ -565,6 +633,8 @@ mod tests {
     fn legacy_typography_configuration_is_backward_compatible() {
         let config: TypographyConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(config.scale, 1.0);
+        assert_eq!(config.display_size, 30.0);
+        assert_eq!(config.heading_weight, 600);
         assert!(config.animate_welcome_text);
         assert_eq!(config.title_effect, TextEffect::SoftShadow);
     }
