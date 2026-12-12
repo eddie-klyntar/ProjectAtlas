@@ -3,6 +3,7 @@ mod models;
 mod scanner;
 mod release_info;
 mod themes;
+mod styles;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -20,6 +21,7 @@ fn main() -> eframe::Result {
         Box::new(|creation_context| {
             let app = app::ProjectAtlasApp::new();
             app::configure_theme(&creation_context.egui_ctx, app.config.theme);
+            styles::configure_style(&creation_context.egui_ctx, app.config.style);
             Ok(Box::new(app))
         }),
     )

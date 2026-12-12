@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.2.0-beta.1";
+pub const APP_VERSION: &str = "0.2.1-beta.1";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -67,7 +67,16 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
-    ReleaseEntry {version:APP_VERSION,title:"25-THEME SYSTEM & GUIDED WELCOME",subtitle:"A complete appearance catalogue and first-run introduction",summary:"Introduces 25 independent light and dark themes, a responsive preview gallery, persistent appearance preferences and a guided first-run welcome page that can be reopened later.",changes:&[
+    ReleaseEntry {version:APP_VERSION,title:"25-STYLE SYSTEM & IMMERSIVE WELCOME",subtitle:"Independent component systems and interactive product tour",summary:"Adds 25 independently selectable component styles, extends the design system to 25 themes × 25 styles, and introduces an animated, interactive Getting Started experience.",changes:&[
+     "Added 25 structural styles with distinct panel, card, control, spacing, density and button treatments.",
+     "Added a unified Appearance Studio with Themes and Styles tabs, independent category dropdowns and live search.",
+     "Replaced uneven column stacks with fixed-width row-major grids, consistent preview tiles and bounded internal scrolling for both catalogues.",
+     "Style selection persists independently from the active colour theme.",
+     "Applied style tokens to native egui controls, panels, cards, navigation, badges and preview components.",
+     "Rebuilt Getting Started with an animated native canvas, guided multi-step tour, direct actions and live theme/style personalisation.",
+     "Preserved the v0.2.0 theme catalogue, scan roots, snapshots and scanner behaviour.",
+    ]},
+    ReleaseEntry {version:"0.2.0-beta.1",title:"25-THEME SYSTEM & GUIDED WELCOME",subtitle:"A complete appearance catalogue and first-run introduction",summary:"Introduces 25 independent light and dark themes, a responsive preview gallery, persistent appearance preferences and a guided first-run welcome page that can be reopened later.",changes:&[
      "Added 25 named palettes spanning dark, light, neutral, technical, natural, archival and high-contrast visual directions.",
      "Added a responsive multi-column theme gallery with bounded cards, palette swatches and live selection in Settings.",
      "Saved the selected theme in local configuration and retained compatibility with earlier configuration files.",
