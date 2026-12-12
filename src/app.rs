@@ -2,6 +2,7 @@ use crate::models::{AppConfig, FileCodeStat, LanguageStat, Page, ProjectInfo, Sc
 use crate::scanner::{self, ScanEvent};
 use crate::release_info::{APP_VERSION, DIRECT_DEPENDENCIES, RELEASE_HISTORY};
 use crate::themes::{theme_palette, ThemeId, ThemePalette};
+use crate::styles::{configure_style, style_for_ui, style_spec, ButtonTreatment, StyleId, SurfaceTreatment};
 use eframe::egui::{self, Align, Color32, FontId, Frame, Layout, RichText, CornerRadius, Stroke, Vec2};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ pub struct ProjectAtlasApp {
     language_sort: LanguageSort,
     show_drive_scan_warning: bool,
     force_full_reanalysis: bool,
+    welcome_step: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,7 @@ impl ProjectAtlasApp {
             language_sort: LanguageSort::Projects,
             show_drive_scan_warning: false,
             force_full_reanalysis: false,
+            welcome_step: 0,
         }
     }
 
@@ -321,6 +324,9 @@ impl ProjectAtlasApp {
                 });
             });
         if ui.interact(response.response.rect, ui.scope_id().with(label), egui::Sense::click()).clicked() {
+            if page == Page::Welcome {
+                self.welcome_step = 0;
+            }
             self.page = page;
         }
         ui.add_space(3.0);
@@ -410,6 +416,7 @@ impl eframe::App for ProjectAtlasApp {
 impl ProjectAtlasApp {
     fn render_header(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme;
+        let component_style = style_for_ui(ui);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new(self.page.title()).size(28.0).strong().color(theme.text));
@@ -420,8 +427,8 @@ impl ProjectAtlasApp {
                     let cancel_button = egui::Button::new(RichText::new("×  CANCEL SCAN").strong().size(10.5).color(theme.accent_text(theme.red)))
                         .fill(theme.red)
                         .stroke(Stroke::new(1.0, theme.red))
-                        .corner_radius(CornerRadius::same(8))
-                        .min_size(Vec2::new(126.0, 36.0));
+                        .corner_radius(CornerRadius::same(component_style.control_radius))
+                        .min_size(Vec2::new(126.0, component_style.button_height));
                     if ui.add_enabled(self.scan_cancel.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)), cancel_button).clicked() {
                         self.request_cancel_scan();
                     }
@@ -429,12 +436,12 @@ impl ProjectAtlasApp {
                     let scan_button = egui::Button::new(RichText::new("↻  SCAN NOW").strong().size(11.0).color(theme.accent_text(theme.blue)))
                         .fill(theme.blue)
                         .stroke(Stroke::new(1.0, theme.blue))
-                        .corner_radius(CornerRadius::same(8))
-                        .min_size(Vec2::new(115.0, 36.0));
+                        .corner_radius(CornerRadius::same(component_style.control_radius))
+                        .min_size(Vec2::new(115.0, component_style.button_height));
                     if ui.add(scan_button).clicked() { self.start_scan(false); }
                 }
                 if ui.add(egui::Button::new(RichText::new("＋  ADD ROOT").size(10.0).strong())
-                    .fill(theme.panel).stroke(Stroke::new(1.0, theme.border)).corner_radius(CornerRadius::same(8)).min_size(Vec2::new(105.0, 36.0))).clicked() {
+                    .fill(theme.panel).stroke(Stroke::new(component_style.border_width, theme.border)).corner_radius(CornerRadius::same(component_style.control_radius)).min_size(Vec2::new(105.0, component_style.button_height))).clicked() {
                     self.choose_folder();
                 }
                 if self.snapshot.is_some() {
@@ -1132,7 +1139,37 @@ finally in one view.").size(27.0).strong().color(theme.text));
             theme = self.theme;
             save_config(&self.config);
             configure_theme(ui.ctx(), theme_id);
+            configure_style(ui.ctx(), self.config.style);
             self.status = format!("Appearance changed to {}.", theme.name);
+        }
+        let current_style = self.config.style;
+        let active_style = style_spec(current_style);
+        let mut selected_style = None;
+        ui.add_space(12.0);
+        panel(ui, &theme, "COMPONENT STYLES", "Choose how panels, controls, cards and navigation are constructed", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("ACTIVE STYLE  ·  {}", active_style.name)).size(10.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
+                ui.label(RichText::new("Styles change component geometry, spacing and construction—not colour palettes.").size(9.0).color(theme.muted));
+            });
+            ui.add_space(10.0);
+            let column_count = theme_grid_columns(ui.available_width());
+            ui.columns(column_count, |columns| {
+                for (index, style_id) in StyleId::ALL.iter().copied().enumerate() {
+                    let column_index = index % column_count;
+                    columns[column_index].vertical(|column_ui| {
+                        if style_card(column_ui, style_id, current_style, &theme) {
+                            selected_style = Some(style_id);
+                        }
+                        column_ui.add_space(8.0);
+                    });
+                }
+            });
+        });
+        if let Some(style_id) = selected_style {
+            self.config.style = style_id;
+            save_config(&self.config);
+            configure_style(ui.ctx(), style_id);
+            self.status = format!("Component style changed to {}.", style_spec(style_id).name);
         }
         ui.add_space(12.0);
         panel(ui, &theme, "SCAN ROOTS", "Select parent folders ProjectAtlas should inspect", |ui| {
@@ -1351,17 +1388,56 @@ fn open_project_folder(path: &Path) -> std::io::Result<()> {
 #[derive(Default)]
 struct BTreeCounter(std::collections::BTreeMap<String, usize>);
 
-fn panel<R>(ui:&mut egui::Ui,t:&ThemePalette,title:&str,subtitle:&str,add:impl FnOnce(&mut egui::Ui)->R)->R{Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(15)).show(ui,|ui|{ui.horizontal(|ui|{ui.label(RichText::new("◆").size(7.5).color(t.cyan));ui.label(RichText::new(title).size(11.5).strong().color(t.text));});ui.label(RichText::new(subtitle).size(9.5).color(t.muted));ui.add_space(10.0);add(ui)}).inner}
+fn surface_fill(theme: &ThemePalette, surface: SurfaceTreatment) -> Color32 {
+    match surface {
+        SurfaceTreatment::Outlined | SurfaceTreatment::Grid | SurfaceTreatment::Ledger | SurfaceTreatment::Minimal => theme.background,
+        SurfaceTreatment::Inset | SurfaceTreatment::Segmented => theme.panel_hi,
+        SurfaceTreatment::Framed | SurfaceTreatment::Raised | SurfaceTreatment::Rail | SurfaceTreatment::Block => theme.panel,
+    }
+}
+
+fn panel<R>(
+    ui: &mut egui::Ui,
+    theme: &ThemePalette,
+    title: &str,
+    subtitle: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let style = style_for_ui(ui);
+    let response = Frame::new()
+        .fill(surface_fill(theme, style.surface))
+        .stroke(Stroke::new(style.border_width, theme.border))
+        .corner_radius(CornerRadius::same(style.panel_radius))
+        .inner_margin(egui::Margin::same(style.panel_padding))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("◆").size(7.5).color(theme.cyan));
+                ui.label(RichText::new(title).size(11.5).strong().color(theme.text));
+            });
+            ui.label(RichText::new(subtitle).size(9.5).color(theme.muted));
+            ui.add_space(style.spacing_y);
+            add(ui)
+        });
+    if style.accent_rail {
+        let rect = response.response.rect;
+        ui.painter().line_segment(
+            [egui::pos2(rect.left() + 2.0, rect.top() + 7.0), egui::pos2(rect.left() + 2.0, rect.bottom() - 7.0)],
+            Stroke::new(style.border_width.max(1.0), theme.cyan),
+        );
+    }
+    response.inner
+}
 fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId) -> bool {
     let palette = theme_palette(id);
     let active = id == selected;
+    let style = style_for_ui(ui);
     let inner_width = (ui.available_width() - 18.0).max(120.0);
     let frame = Frame::new()
-        .fill(palette.panel)
-        .stroke(Stroke::new(if active { 2.0 } else { 1.0 },
+        .fill(surface_fill(&palette, style.surface))
+        .stroke(Stroke::new(if active { 2.0 } else { style.border_width },
             if active { palette.cyan } else { palette.border }))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(egui::Margin::same(8));
+        .corner_radius(CornerRadius::same(style.card_radius))
+        .inner_margin(egui::Margin::same(style.card_padding));
     let response = frame.show(ui, |ui| {
         ui.set_width(inner_width);
         ui.set_min_height(70.0);
@@ -1391,19 +1467,87 @@ fn theme_grid_columns(available_width: f32) -> usize {
     if !available_width.is_finite() { return 2; }
     (available_width / 232.0).floor().clamp(2.0, 5.0) as usize
 }
-fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(11)).inner_margin(egui::Margin::same(14)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(4.0);ui.label(RichText::new(v).size(30.0).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
+
+fn style_card(ui: &mut egui::Ui, id: StyleId, selected: StyleId, theme: &ThemePalette) -> bool {
+    let spec = style_spec(id);
+    let active = id == selected;
+    let inner_width = (ui.available_width() - 18.0).max(120.0);
+    let response = Frame::new()
+        .fill(surface_fill(theme, spec.surface))
+        .stroke(Stroke::new(if active { 2.0 } else { spec.border_width }, if active { theme.cyan } else { theme.border }))
+        .corner_radius(CornerRadius::same(spec.card_radius))
+        .inner_margin(egui::Margin::same(spec.card_padding))
+        .show(ui, |ui| {
+            ui.set_width(inner_width);
+            ui.set_min_height(112.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(spec.name).size(10.5).strong().color(theme.text));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let density = match spec.density {
+                        crate::styles::Density::Compact => "DENSE",
+                        crate::styles::Density::Balanced => "BALANCED",
+                        crate::styles::Density::Airy => "AIRY",
+                    };
+                    ui.label(RichText::new(density).size(7.0).strong().color(theme.muted));
+                });
+            });
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                let sample_fill = match spec.button {
+                    ButtonTreatment::Filled | ButtonTreatment::Block => theme.blue,
+                    ButtonTreatment::Inset | ButtonTreatment::Terminal => theme.extreme_bg,
+                    ButtonTreatment::Beveled => theme.panel_hi,
+                    _ => theme.background,
+                };
+                let sample_text = if matches!(spec.button, ButtonTreatment::Filled | ButtonTreatment::Block) {
+                    theme.accent_text(theme.blue)
+                } else { theme.text };
+                let sample_stroke = if matches!(spec.button, ButtonTreatment::Flat | ButtonTreatment::TextOnly) {
+                    Stroke::NONE
+                } else { Stroke::new(spec.border_width.max(0.7), theme.border) };
+                Frame::new()
+                    .fill(surface_fill(theme, spec.surface))
+                    .stroke(Stroke::new(spec.border_width, theme.border))
+                    .corner_radius(CornerRadius::same(spec.panel_radius))
+                    .inner_margin(Margin::same(spec.card_padding.min(8)))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Workspace").size(8.0).strong().color(theme.text));
+                        ui.add_space(2.0);
+                        ui.label(RichText::new("Project · Rust").size(7.0).color(theme.muted));
+                    });
+                let button = egui::Button::new(RichText::new("Action").size(8.0).strong().color(sample_text))
+                    .fill(sample_fill)
+                    .stroke(sample_stroke)
+                    .corner_radius(CornerRadius::same(spec.control_radius))
+                    .min_size(Vec2::new(54.0, spec.button_height.min(30.0)));
+                ui.add(button);
+            });
+            ui.add_space(5.0);
+            ui.label(RichText::new(spec.description).size(8.0).color(theme.muted));
+        });
+    ui.interact(response.response.rect, ui.scope_id().with(id), egui::Sense::click())
+        .on_hover_text(format!("{} · {}", spec.name, spec.description)).clicked()
+}
+
+fn style_grid_columns(available_width: f32) -> usize {
+    if !available_width.is_finite() { return 2; }
+    (available_width / 250.0).floor().clamp(2.0, 5.0) as usize
+}
+fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(surface_fill(t,s.surface)).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(s.spacing_y.min(8.0));ui.label(RichText::new(v).size(30.0).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
 fn language_bar(ui:&mut egui::Ui,t:&ThemePalette,l:&LanguageStat,p:f32,i:usize){let c=format!("{} project{}",l.projects_using,if l.projects_using==1{""}else{"s"});bar_row(ui,t,&l.name,&c,p,t.chart_color(i));}
 fn simple_bar(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:usize,m:f32,i:usize){bar_row(ui,t,n,&format_number(v as u64),v as f32/m.max(1.0),t.chart_color(i));}
 fn bar_row(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:&str,p:f32,c:Color32){ui.horizontal(|ui|{ui.set_width(ui.available_width());ui.vertical(|ui|{ui.horizontal(|ui|{ui.label(RichText::new(n).size(10.5).strong().color(t.text));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.0).color(t.muted));});});ui.add(egui::ProgressBar::new(p.clamp(0.0,1.0)).fill(c).desired_height(7.0));});});ui.add_space(5.0);}
 fn detail_row(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str){ui.horizontal(|ui|{ui.label(RichText::new(l).size(9.5).color(t.muted));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.5).color(t.text));});});ui.add_space(5.0);}
-fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){Frame::new().fill(t.panel_hi).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(t.readable_accent(a,t.panel_hi)));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(7.0);}
+fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(if s.surface==SurfaceTreatment::Outlined||s.surface==SurfaceTreatment::Minimal{t.background}else{t.panel_hi}).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(t.readable_accent(a,t.panel_hi)));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(s.spacing_y.min(8.0));}
 fn tag(ui: &mut egui::Ui, label: &str, accent: Color32, theme: &ThemePalette) {
+    let style = style_for_ui(ui);
     let foreground = theme.readable_tag_accent(accent);
+    let fill_alpha = if style.density == crate::styles::Density::Compact { 18 } else { 25 };
     Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 25))
-        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 100)))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(7, 4))
+        .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), fill_alpha))
+        .stroke(Stroke::new(style.border_width, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 100)))
+        .corner_radius(CornerRadius::same(style.control_radius))
+        .inner_margin(egui::Margin::symmetric(style.button_padding_x.round() as i8, style.button_padding_y.round() as i8))
         .show(ui, |ui| {
             ui.label(RichText::new(label).size(9.0).strong().color(foreground));
         });
