@@ -106,6 +106,7 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
         let hover_fill = style.visuals.widgets.hovered.bg_fill;
         let active_fill = style.visuals.widgets.active.bg_fill;
         let surface_fill = style.visuals.widgets.noninteractive.bg_fill;
+        let extreme_fill = style.visuals.extreme_bg_color;
         let base_stroke = style.visuals.widgets.inactive.bg_stroke.color;
         match spec.button {
             ButtonTreatment::Filled => {
@@ -141,7 +142,7 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
                 style.visuals.widgets.hovered.bg_fill = hover_fill;
             }
             ButtonTreatment::Terminal => {
-                style.visuals.widgets.inactive.bg_fill = style.visuals.extreme_bg_color;
+                style.visuals.widgets.inactive.bg_fill = extreme_fill;
             }
         }
         let button_border = match spec.button {
@@ -164,7 +165,7 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
         style.spacing.window_margin = Margin::same(spec.panel_padding);
         style.visuals.widgets.noninteractive.corner_radius = radius;
         let control_radius = match spec.button {
-            ButtonTreatment::Block | ButtonTreatment::Terminal | ButtonTreatment::Underline => CornerRadius::ZERO,
+            ButtonTreatment::Block | ButtonTreatment::Terminal | ButtonTreatment::Underline => CornerRadius::same(0),
             _ => radius,
         };
         style.visuals.widgets.inactive.corner_radius = control_radius;
