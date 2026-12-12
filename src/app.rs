@@ -3,6 +3,9 @@ use crate::scanner::{self, ScanEvent};
 use crate::release_info::{APP_VERSION, DIRECT_DEPENDENCIES, RELEASE_HISTORY};
 use crate::themes::{theme_palette, ThemeId, ThemePalette};
 use crate::styles::{configure_style, style_for_ui, style_spec, ButtonTreatment, StyleId, SurfaceTreatment};
+use crate::typography::{
+    apply_typography, FontCatalog, FontRole, ScriptRole, TextEffect, TypographyConfig,
+};
 use eframe::egui::{self, Align, Color32, FontId, Frame, Layout, RichText, CornerRadius, Margin, Stroke, Vec2};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,6 +106,12 @@ pub struct ProjectAtlasApp {
     style_filter: StyleFilter,
     theme_search: String,
     style_search: String,
+    font_catalog: FontCatalog,
+    font_role: FontRole,
+    script_role: ScriptRole,
+    font_search: String,
+    font_target_script: bool,
+    welcome_entered_at: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +178,27 @@ impl ProjectAtlasApp {
             style_filter: StyleFilter::All,
             theme_search: String::new(),
             style_search: String::new(),
+            font_catalog: FontCatalog::new(),
+            font_role: FontRole::Body,
+            script_role: ScriptRole::Devanagari,
+            font_search: String::new(),
+            font_target_script: false,
+            welcome_entered_at: 0.0,
+        }
+    }
+
+    pub fn configure_context(&mut self, ctx: &egui::Context) {
+        configure_theme(ctx, self.config.theme);
+        configure_style(ctx, self.config.style);
+        let report = apply_typography(ctx, &self.config.typography, &mut self.font_catalog);
+        if self.page == Page::Welcome && self.welcome_entered_at == 0.0 {
+            self.welcome_entered_at = ctx.input(|input| input.time);
+        }
+        if !report.missing_families.is_empty() {
+            self.status = format!(
+                "Typography fallback · not installed: {}",
+                report.missing_families.join(", ")
+            );
         }
     }
 
@@ -348,8 +378,18 @@ impl ProjectAtlasApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("◈").size(27.0).color(theme.readable_accent(theme.cyan, theme.sidebar)).strong());
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("PROJECTATLAS").size(16.0).strong().color(theme.text));
-                        ui.label(RichText::new("DEVELOPMENT OBSERVATORY").size(9.0).strong().color(theme.muted));
+                        ui.label(
+                            RichText::new("PROJECTATLAS")
+                                .font(FontRole::Heading.font_id(&self.config.typography, 16.0))
+                                .strong()
+                                .color(theme.text),
+                        );
+                        ui.label(
+                            RichText::new("DEVELOPMENT OBSERVATORY")
+                                .font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size * 0.75))
+                                .strong()
+                                .color(theme.muted),
+                        );
                     });
                 });
                 ui.add_space(32.0);
@@ -364,6 +404,7 @@ impl ProjectAtlasApp {
                 ui.label(RichText::new("CONFIGURATION").size(9.0).strong().color(theme.muted));
                 ui.add_space(7.0);
                 self.nav_item(ui, Page::Settings, "⚙", "Scan settings");
+                self.nav_item(ui, Page::Typography, "Aa", "Typography Studio");
                 ui.add_space(18.0);
                 ui.label(RichText::new("INFORMATION").size(9.0).strong().color(theme.muted));
                 ui.add_space(7.0);
@@ -400,12 +441,18 @@ impl ProjectAtlasApp {
                     } else {
                         theme.muted
                     }));
-                    ui.label(RichText::new(label).size(13.0).strong().color(text_color));
+                    ui.label(
+                        RichText::new(label)
+                            .font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size))
+                            .strong()
+                            .color(text_color),
+                    );
                 });
             });
         if ui.interact(response.response.rect, ui.scope_id().with(label), egui::Sense::click()).clicked() {
             if page == Page::Welcome {
                 self.welcome_step = 0;
+                self.welcome_entered_at = ui.ctx().input(|input| input.time);
             }
             self.page = page;
         }
@@ -455,6 +502,7 @@ impl eframe::App for ProjectAtlasApp {
                             Page::Frameworks => self.render_frameworks(ui),
                             Page::Repositories => self.render_repositories(ui),
                             Page::Settings => self.render_settings(ui),
+                            Page::Typography => self.render_typography(ui),
                             Page::WhatsNew => self.render_whats_new(ui),
                             Page::About => self.render_about(ui),
                         }
@@ -499,8 +547,17 @@ impl ProjectAtlasApp {
         let component_style = style_for_ui(ui);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new(self.page.title()).size(28.0).strong().color(theme.text));
-                ui.label(RichText::new(self.page.subtitle()).size(12.5).color(theme.muted));
+                ui.label(
+                    RichText::new(self.page.title())
+                        .font(FontRole::Heading.font_id(&self.config.typography, self.config.typography.heading_size))
+                        .strong()
+                        .color(theme.text),
+                );
+                ui.label(
+                    RichText::new(self.page.subtitle())
+                        .font(FontRole::Body.font_id(&self.config.typography, self.config.typography.body_size))
+                        .color(theme.muted),
+                );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.scanning {
@@ -753,7 +810,10 @@ finally in one view.").size(27.0).strong().color(theme.text));
         let mut theme_choice = self.config.theme;
         let mut style_choice = self.config.style;
 
-        welcome_hero_canvas(ui, &theme, step);
+        let typography = self.config.typography.clone();
+        let now = ui.ctx().input(|input| input.time);
+        let welcome_elapsed = (now - self.welcome_entered_at).max(0.0) as f32;
+        welcome_hero_canvas(ui, &theme, step, &typography, welcome_elapsed);
 
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
@@ -834,9 +894,19 @@ finally in one view.").size(27.0).strong().color(theme.text));
         ui.columns(2, |columns| {
             panel(&mut columns[0], &theme, eyebrow, "GUIDED PRODUCT TOUR", |ui| {
                 let control_style = style_for_ui(ui);
-                ui.label(RichText::new(headline).size(24.0).strong().color(theme.text));
+                ui.label(
+                    RichText::new(headline)
+                        .font(FontRole::Heading.font_id(&typography, typography.heading_size))
+                        .strong()
+                        .extra_letter_spacing(typography.heading_tracking)
+                        .color(theme.text),
+                );
                 ui.add_space(8.0);
-                ui.label(RichText::new(description).size(11.5).color(theme.muted));
+                ui.label(
+                    RichText::new(description)
+                        .font(FontRole::Body.font_id(&typography, typography.body_size))
+                        .color(theme.muted),
+                );
                 ui.add_space(15.0);
                 ui.horizontal_wrapped(|ui| {
                     if step == 0 {
@@ -937,14 +1007,13 @@ finally in one view.").size(27.0).strong().color(theme.text));
             self.config.theme = theme_choice;
             self.theme = theme_palette(theme_choice);
             save_config(&self.config);
-            configure_theme(ui.ctx(), theme_choice);
-            configure_style(ui.ctx(), self.config.style);
+            self.configure_context(ui.ctx());
             self.status = format!("Appearance changed to {}.", self.theme.name);
         }
         if style_choice != self.config.style {
             self.config.style = style_choice;
             save_config(&self.config);
-            configure_style(ui.ctx(), style_choice);
+            self.configure_context(ui.ctx());
             self.status = format!("Component style changed to {}.", style_spec(style_choice).name);
         }
         ui.add_space(8.0);
@@ -1311,6 +1380,256 @@ finally in one view.").size(27.0).strong().color(theme.text));
         });
     }
 
+    fn render_typography(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme;
+        let mut changed = false;
+        let mut refresh_fonts = false;
+
+        panel(ui, &theme, "TYPOGRAPHY FOUNDATION",
+            "A complete hierarchy for product identity, reading, interface controls, metrics and code.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("INSTALLED SYSTEM FAMILIES").strong().size(9.0)
+                        .color(theme.readable_accent(theme.cyan, theme.panel)));
+                    ui.label(RichText::new(format!("{} families discovered", self.font_catalog.family_names().len()))
+                        .size(9.0).color(theme.muted));
+                    if ui.button("↻  Refresh font catalogue").clicked() { refresh_fonts = true; }
+                });
+                panel_ui.add_space(5.0);
+                panel_ui.label(RichText::new("ProjectAtlas discovers fonts installed on this machine and loads only the faces you assign. Font files are not copied into the application.")
+                    .size(10.0).color(theme.muted));
+            });
+
+        if refresh_fonts {
+            self.font_catalog.refresh();
+            changed = true;
+            self.status = format!("Font catalogue refreshed · {} families discovered.", self.font_catalog.family_names().len());
+        }
+
+        panel(ui, &theme, "SEMANTIC FONT ROLES",
+            "Choose a distinct installed family for each typographic job. Role weights are matched from the selected family where available.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("ASSIGN FAMILY TO").size(9.0).strong().color(theme.muted));
+                    if ui.selectable_label(!self.font_target_script, "Type role").clicked() { self.font_target_script = false; }
+                    if ui.selectable_label(self.font_target_script, "Script profile").clicked() { self.font_target_script = true; }
+                });
+                panel_ui.add_space(5.0);
+
+                if self.font_target_script {
+                    egui::ComboBox::from_id_salt("typography-script-role")
+                        .selected_text(self.script_role.label())
+                        .width(310.0)
+                        .show_ui(panel_ui, |ui| {
+                            for role in ScriptRole::ALL {
+                                ui.selectable_value(&mut self.script_role, role, role.label());
+                            }
+                        });
+                    panel_ui.label(RichText::new("This family is preferred for the selected writing system. Unsupported glyphs continue to use native system fallback.")
+                        .size(9.0).color(theme.muted));
+                } else {
+                    egui::ComboBox::from_id_salt("typography-font-role")
+                        .selected_text(self.font_role.label())
+                        .width(310.0)
+                        .show_ui(panel_ui, |ui| {
+                            for role in FontRole::ALL {
+                                ui.selectable_value(&mut self.font_role, role, role.label());
+                            }
+                        });
+                    panel_ui.label(RichText::new(self.font_role.description()).size(9.0).color(theme.muted));
+                    let mut selected_size = self.font_role.size(&self.config.typography);
+                    panel_ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("ROLE SIZE").size(8.5).strong().color(theme.muted));
+                        if ui.add(egui::Slider::new(&mut selected_size, 7.0..=64.0).step_by(0.5)).changed() {
+                            self.font_role.set_size(&mut self.config.typography, selected_size);
+                            changed = true;
+                        }
+                    });
+                    let mut selected_weight = self.font_role.weight(&self.config.typography);
+                    panel_ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("ROLE WEIGHT").size(8.5).strong().color(theme.muted));
+                        egui::ComboBox::from_id_salt("typography-role-weight")
+                            .selected_text(selected_weight.to_string())
+                            .width(110.0)
+                            .show_ui(ui, |ui| {
+                                for weight in [300u16, 400, 500, 600, 700, 800, 900] {
+                                    if ui.selectable_value(&mut selected_weight, weight, weight.to_string()).changed() {
+                                        self.font_role.set_weight(&mut self.config.typography, weight);
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                }
+
+                panel_ui.add_space(8.0);
+                panel_ui.add_sized(Vec2::new(340.0, 29.0),
+                    egui::TextEdit::singleline(&mut self.font_search).hint_text("Search installed font families…"));
+            });
+
+        let matches = self.font_catalog.matching_families(&self.font_search, 150);
+        let active_family = if self.font_target_script {
+            self.script_role.family(&self.config.typography.scripts).to_owned()
+        } else {
+            self.font_role.family(&self.config.typography).to_owned()
+        };
+        let target_script = self.font_target_script;
+        let target_script_role = self.script_role;
+        let target_font_role = self.font_role;
+
+        panel(ui, &theme, "AVAILABLE FONT FAMILIES",
+            if target_script {
+                "Assign a local face to the selected script profile, or leave it on native system fallback."
+            } else {
+                "Select a family to update the current semantic role. The chosen face is loaded locally when applied."
+            }, |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{} MATCHING FAMILIES", matches.len()))
+                        .size(8.5).strong().color(theme.muted));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Use system fallback").clicked() {
+                            if target_script {
+                                target_script_role.set_family(&mut self.config.typography.scripts, String::new());
+                            } else {
+                                target_font_role.set_family(&mut self.config.typography, String::new());
+                            }
+                            changed = true;
+                        }
+                    });
+                });
+                egui::ScrollArea::vertical().id_salt("typography-font-family-list")
+                    .max_height(225.0).auto_shrink([false, false]).show(panel_ui, |ui| {
+                        egui::Grid::new("typography-font-family-grid")
+                            .num_columns(3).spacing(Vec2::new(8.0, 5.0)).show(ui, |grid| {
+                                for (index, family) in matches.iter().enumerate() {
+                                    let active = family.eq_ignore_ascii_case(&active_family);
+                                    let label = if active { format!("✓  {family}") } else { family.clone() };
+                                    if grid.selectable_label(active, label).clicked() {
+                                        if target_script {
+                                            target_script_role.set_family(&mut self.config.typography.scripts, family.clone());
+                                        } else {
+                                            target_font_role.set_family(&mut self.config.typography, family.clone());
+                                        }
+                                        changed = true;
+                                    }
+                                    if (index + 1) % 3 == 0 { grid.end_row(); }
+                                }
+                            });
+                    });
+                if active_family.is_empty() {
+                    empty_hint(panel_ui, &theme, "Using native system font fallback.");
+                } else {
+                    panel_ui.label(RichText::new(format!("Current selection · {active_family}"))
+                        .size(9.0).color(theme.readable_accent(theme.cyan, theme.panel)));
+                }
+            });
+
+        panel(ui, &theme, "SCALE, TRACKING & TEXT TREATMENT",
+            "Tune the type hierarchy and the welcome title treatment without changing the selected theme or component style.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("GLOBAL TYPE SCALE").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.scale, 0.85..=1.25).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("HEADING LETTER SPACING").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.heading_tracking, -0.5..=2.0).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("METRIC LETTER SPACING").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.metric_tracking, -0.5..=2.0).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                egui::ComboBox::from_id_salt("typography-title-effect")
+                    .selected_text(self.config.typography.title_effect.label())
+                    .width(220.0)
+                    .show_ui(panel_ui, |ui| {
+                        for effect in TextEffect::ALL {
+                            if ui.selectable_value(&mut self.config.typography.title_effect, effect, effect.label()).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+                if panel_ui.checkbox(&mut self.config.typography.animate_welcome_text, "Animate welcome title entrance").changed() {
+                    changed = true;
+                }
+                if panel_ui.button("Restore typography defaults").clicked() {
+                    self.config.typography = TypographyConfig::default();
+                    self.font_role = FontRole::Body;
+                    self.script_role = ScriptRole::Devanagari;
+                    self.font_search.clear();
+                    changed = true;
+                }
+            });
+
+        panel(ui, &theme, "LIVE TYPE SPECIMEN",
+            "The same semantic roles used throughout the application, shown together for comparison.", |panel_ui| {
+                panel_ui.label(RichText::new("A clearer view of your development world.")
+                    .font(FontRole::Display.font_id(&self.config.typography, 29.0))
+                    .strong()
+                    .extra_letter_spacing(self.config.typography.heading_tracking)
+                    .color(theme.text));
+                panel_ui.add_space(3.0);
+                panel_ui.label(RichText::new("Page headings create hierarchy. Body copy stays calm and readable. Controls remain compact, while important numbers receive their own visual voice.")
+                    .font(FontRole::Body.font_id(&self.config.typography, 12.5)).color(theme.muted));
+                panel_ui.add_space(9.0);
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("529")
+                        .text_style(egui::TextStyle::Name("projectatlas-metric".into()))
+                        .strong()
+                        .extra_letter_spacing(self.config.typography.metric_tracking)
+                        .color(theme.readable_accent(theme.blue, theme.panel)));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("DISCOVERED PROJECTS").font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size * 0.75)).strong().color(theme.muted));
+                        ui.label(RichText::new("A metric with deliberate emphasis").font(FontRole::Body.font_id(&self.config.typography, 10.0)).color(theme.muted));
+                    });
+                });
+                panel_ui.add_space(7.0);
+                Frame::new().fill(theme.extreme_bg).stroke(Stroke::new(1.0, theme.border))
+                    .corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(10))
+                    .show(panel_ui, |ui| {
+                        ui.label(RichText::new("fn main() {  discover_workspace();  }")
+                            .font(FontRole::Code.font_id(&self.config.typography, 12.0)).color(theme.text));
+                        ui.label(RichText::new(r"D:\Development\ProjectAtlas")
+                            .font(FontRole::Code.font_id(&self.config.typography, 10.5)).color(theme.muted));
+                    });
+            });
+
+        panel(ui, &theme, "SCRIPT & LANGUAGE PROFILES",
+            "Language identity is script-aware. Dedicated local families are optional; missing scripts continue through native system fallback.", |panel_ui| {
+                egui::Grid::new("typography-script-specimen-grid")
+                    .num_columns(2).spacing(Vec2::new(18.0, 10.0)).show(panel_ui, |grid| {
+                        for (index, script) in ScriptRole::ALL.iter().copied().enumerate() {
+                            grid.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new(script.label()).size(8.5).strong().color(theme.text));
+                                    if script == self.script_role { tag(ui, "EDITING", theme.cyan, &theme); }
+                                });
+                                ui.label(RichText::new(script.sample())
+                                    .font(script.font_id(16.0, &self.config.typography))
+                                    .color(theme.text));
+                                let family = script.family(&self.config.typography.scripts);
+                                ui.label(RichText::new(if family.is_empty() {
+                                    "Native system fallback".to_owned()
+                                } else {
+                                    family.to_owned()
+                                }).size(8.0).color(theme.muted));
+                            });
+                            if index % 2 == 1 { grid.end_row(); }
+                        }
+                    });
+            });
+
+        if changed {
+            save_config(&self.config);
+            self.status = "Typography preferences saved and applied.".to_owned();
+            let ctx = ui.ctx().clone();
+            self.configure_context(&ctx);
+        }
+    }
+
     fn render_settings(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme;
         let mut selected_theme = None;
@@ -1555,15 +1874,14 @@ finally in one view.").size(27.0).strong().color(theme.text));
             self.config.theme = theme_id;
             self.theme = theme_palette(theme_id);
             save_config(&self.config);
-            configure_theme(ui.ctx(), theme_id);
-            configure_style(ui.ctx(), self.config.style);
+            self.configure_context(ui.ctx());
             self.status = format!("Appearance theme changed to {}.", self.theme.name);
         }
 
         if let Some(style_id) = selected_style {
             self.config.style = style_id;
             save_config(&self.config);
-            configure_style(ui.ctx(), style_id);
+            self.configure_context(ui.ctx());
             self.status = format!("Component style changed to {}.", style_spec(style_id).name);
         }
 
@@ -1788,7 +2106,55 @@ fn welcome_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-fn welcome_hero_canvas(ui: &mut egui::Ui, theme: &ThemePalette, step: usize) {
+fn paint_welcome_text(
+    painter: &egui::Painter,
+    position: egui::Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    effect: TextEffect,
+    alpha: u8,
+) {
+    let foreground = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+    match effect {
+        TextEffect::SoftShadow => {
+            painter.text(
+                position + Vec2::new(0.0, 2.0),
+                egui::Align2::LEFT_CENTER,
+                text,
+                font.clone(),
+                welcome_alpha(Color32::BLACK, (alpha as f32 * 0.42) as u8),
+            );
+        }
+        TextEffect::Outline => {
+            let outline = welcome_alpha(Color32::BLACK, (alpha as f32 * 0.72) as u8);
+            for offset in [
+                Vec2::new(-0.75, 0.0),
+                Vec2::new(0.75, 0.0),
+                Vec2::new(0.0, -0.75),
+                Vec2::new(0.0, 0.75),
+            ] {
+                painter.text(
+                    position + offset,
+                    egui::Align2::LEFT_CENTER,
+                    text,
+                    font.clone(),
+                    outline,
+                );
+            }
+        }
+        TextEffect::None => {}
+    }
+    painter.text(position, egui::Align2::LEFT_CENTER, text, font, foreground);
+}
+
+fn welcome_hero_canvas(
+    ui: &mut egui::Ui,
+    theme: &ThemePalette,
+    step: usize,
+    typography: &TypographyConfig,
+    elapsed: f32,
+) {
     let style = style_for_ui(ui);
     let time = ui.ctx().input(|input| input.time) as f32;
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
@@ -1868,28 +2234,45 @@ fn welcome_hero_canvas(ui: &mut egui::Ui, theme: &ThemePalette, step: usize) {
                 egui::pos2(left, rect.top() + 34.0),
                 egui::Align2::LEFT_CENTER,
                 "PROJECTATLAS  /  DEVELOPMENT OBSERVATORY",
-                FontId::proportional(9.5),
+                FontRole::Interface.font_id(typography, 9.5),
                 accent,
             );
-            painter.text(
-                egui::pos2(left, rect.top() + 82.0),
-                egui::Align2::LEFT_CENTER,
+            let title_offset = if typography.animate_welcome_text && elapsed < 0.85 {
+                (1.0 - (elapsed / 0.85).clamp(0.0, 1.0)).powi(2) * 9.0
+            } else {
+                0.0
+            };
+            let title_alpha = if typography.animate_welcome_text {
+                ((elapsed / 0.85).clamp(0.0, 1.0) * 255.0) as u8
+            } else {
+                255
+            };
+            if typography.animate_welcome_text && elapsed < 0.85 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+            }
+            paint_welcome_text(
+                &painter,
+                egui::pos2(left, rect.top() + 82.0 + title_offset),
                 "Map your development",
-                FontId::proportional(27.0),
+                FontRole::Display.font_id(typography, typography.display_size),
                 theme.text,
+                typography.title_effect,
+                title_alpha,
             );
-            painter.text(
-                egui::pos2(left, rect.top() + 116.0),
-                egui::Align2::LEFT_CENTER,
+            paint_welcome_text(
+                &painter,
+                egui::pos2(left, rect.top() + 118.0 + title_offset),
                 "world. Understand every layer.",
-                FontId::proportional(27.0),
+                FontRole::Display.font_id(typography, typography.display_size),
                 theme.text,
+                typography.title_effect,
+                title_alpha,
             );
             painter.text(
-                egui::pos2(left, rect.top() + 158.0),
+                egui::pos2(left, rect.top() + 164.0),
                 egui::Align2::LEFT_CENTER,
                 "PROJECT DISCOVERY  /  LANGUAGE INTELLIGENCE  /  LOCAL-FIRST",
-                FontId::proportional(9.0),
+                FontRole::Interface.font_id(typography, 9.0),
                 theme.muted,
             );
             let status = format!("FIELD GUIDE  ·  STEP {:02}/05", step + 1);
@@ -1897,7 +2280,7 @@ fn welcome_hero_canvas(ui: &mut egui::Ui, theme: &ThemePalette, step: usize) {
                 egui::pos2(left, rect.bottom() - 25.0),
                 egui::Align2::LEFT_CENTER,
                 status,
-                FontId::proportional(8.5),
+                FontRole::Interface.font_id(typography, 8.5),
                 welcome_alpha(theme.text, 190),
             );
             for particle in 0..9 {
@@ -2165,10 +2548,10 @@ fn style_card(
         .clicked()
 }
 
-fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(surface_fill(t,s.surface)).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(s.spacing_y.min(8.0));ui.label(RichText::new(v).size(30.0).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
+fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(surface_fill(t,s.surface)).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(s.spacing_y.min(8.0));ui.label(RichText::new(v).text_style(egui::TextStyle::Name("projectatlas-metric".into())).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
 fn language_bar(ui:&mut egui::Ui,t:&ThemePalette,l:&LanguageStat,p:f32,i:usize){let c=format!("{} project{}",l.projects_using,if l.projects_using==1{""}else{"s"});bar_row(ui,t,&l.name,&c,p,t.chart_color(i));}
 fn simple_bar(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:usize,m:f32,i:usize){bar_row(ui,t,n,&format_number(v as u64),v as f32/m.max(1.0),t.chart_color(i));}
-fn bar_row(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:&str,p:f32,c:Color32){ui.horizontal(|ui|{ui.set_width(ui.available_width());ui.vertical(|ui|{ui.horizontal(|ui|{ui.label(RichText::new(n).size(10.5).strong().color(t.text));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.0).color(t.muted));});});ui.add(egui::ProgressBar::new(p.clamp(0.0,1.0)).fill(c).desired_height(7.0));});});ui.add_space(5.0);}
+fn bar_row(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:&str,p:f32,c:Color32){ui.horizontal(|ui|{ui.set_width(ui.available_width());ui.vertical(|ui|{ui.horizontal(|ui|{ui.label(RichText::new(n).text_style(egui::TextStyle::Name("projectatlas-language".into())).strong().color(t.text));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.0).color(t.muted));});});ui.add(egui::ProgressBar::new(p.clamp(0.0,1.0)).fill(c).desired_height(7.0));});});ui.add_space(5.0);}
 fn detail_row(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str){ui.horizontal(|ui|{ui.label(RichText::new(l).size(9.5).color(t.muted));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.5).color(t.text));});});ui.add_space(5.0);}
 fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(if s.surface==SurfaceTreatment::Outlined||s.surface==SurfaceTreatment::Minimal{t.background}else{t.panel_hi}).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(t.readable_accent(a,t.panel_hi)));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(s.spacing_y.min(8.0));}
 fn tag(ui: &mut egui::Ui, label: &str, accent: Color32, theme: &ThemePalette) {

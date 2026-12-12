@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use crate::themes::ThemeId;
 use crate::styles::StyleId;
+use crate::typography::TypographyConfig;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +20,9 @@ pub struct AppConfig {
     /// Whether the initial welcome guide has been completed. Older configs default to false.
     #[serde(default)]
     pub welcome_completed: bool,
+    /// Typography preferences and locally selected system font families.
+    #[serde(default)]
+    pub typography: TypographyConfig,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -164,6 +168,7 @@ pub enum Page {
     Frameworks,
     Repositories,
     Settings,
+    Typography,
     Welcome,
     WhatsNew,
     About,
@@ -178,6 +183,7 @@ impl Page {
             Self::Frameworks => "Frameworks",
             Self::Repositories => "Repositories",
             Self::Settings => "Scan settings",
+            Self::Typography => "Typography Studio",
             Self::Welcome => "Getting Started",
             Self::WhatsNew => "What's New",
             Self::About => "About ProjectAtlas",
@@ -192,6 +198,7 @@ impl Page {
             Self::Frameworks => "Frameworks and tools identified from project manifests.",
             Self::Repositories => "Git repositories found inside your scan roots.",
             Self::Settings => "Choose the folders ProjectAtlas is allowed to inspect.",
+            Self::Typography => "A role-based type system for every part of ProjectAtlas.",
             Self::Welcome => "A guided introduction to scanning and understanding your workspace.",
             Self::WhatsNew => "Release history, improvements and fixes.",
             Self::About => "Project details, credits, dependencies and licensing.",
@@ -210,6 +217,8 @@ mod app_config_tests {
         ).unwrap();
         assert_eq!(config.theme, ThemeId::CarbonNight);
         assert_eq!(config.style, StyleId::ClassicDesktop);
+        assert_eq!(config.typography.body_family, "Manrope");
+        assert_eq!(config.typography.code_family, "Cascadia Code");
         assert!(!config.welcome_completed);
         assert_eq!(config.roots.len(), 1);
         assert!(config.roots[0].enabled);
@@ -222,11 +231,21 @@ mod app_config_tests {
             theme: ThemeId::HighContrastLight,
             style: StyleId::TactileButtons,
             welcome_completed: true,
+            typography: TypographyConfig {
+                display_family: "Apparat".to_owned(),
+                body_family: "Manrope".to_owned(),
+                metrics_family: "Bahnschrift".to_owned(),
+                scale: 1.1,
+                ..TypographyConfig::default()
+            },
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.theme, ThemeId::HighContrastLight);
         assert_eq!(restored.style, StyleId::TactileButtons);
+        assert_eq!(restored.typography.display_family, "Apparat");
+        assert_eq!(restored.typography.body_family, "Manrope");
+        assert_eq!(restored.typography.scale, 1.1);
         assert!(restored.welcome_completed);
     }
 }

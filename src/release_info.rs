@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.2.1-beta.1";
+pub const APP_VERSION: &str = "0.2.2-beta.1";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -51,6 +51,12 @@ pub const DIRECT_DEPENDENCIES: &[DependencyCredit] = &[
         url: "https://crates.io/crates/rfd",
     },
     DependencyCredit {
+        name: "fontique",
+        version: "0.13.0",
+        purpose: "Discovers installed system font families and loads selected local font faces for the typography system.",
+        url: "https://crates.io/crates/fontique",
+    },
+    DependencyCredit {
         name: "toml",
         version: "0.9.12",
         purpose: "Structured parsing of Cargo, Python/Pipfile and other TOML project manifests.",
@@ -67,6 +73,22 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
+    ReleaseEntry {
+        version: APP_VERSION,
+        title: "TYPOGRAPHY STUDIO & REFINED WELCOME",
+        subtitle: "Role-based type, local font discovery and script-aware fallback",
+        summary: "Introduces a real typography system for display, headings, body copy, interface controls, metrics, code and language labels. Selected system fonts are loaded locally on demand, while the native system font provider continues to cover scripts not assigned a dedicated local font.",
+        changes: &[
+            "Added a Typography Studio with searchable installed font families and independent assignments for display, headings, body, interface, metrics, code and language labels.",
+            "Added 13 script profiles covering Devanagari, Arabic, Bengali, Tamil, Telugu, Gujarati, Gurmukhi, Japanese, Korean, Chinese, Hebrew, Cyrillic and Greek, with native system fallback retained.",
+            "Added per-role font size and weight, global scale, heading and metric tracking, welcome title effects and optional restrained entrance animation.",
+            "Applied semantic font roles to the startup path, page titles, sidebar, welcome guide, metric values, language labels, code specimens and technical paths.",
+            "Refined the welcome hero with display typography, subtle fade/slide entrance motion and optional soft shadow, fine outline or clean rendering.",
+            "Discover installed system font families and load only selected local faces; font files are not bundled or redistributed.",
+            "Persist typography settings in local configuration with defaults that preserve compatibility with older configurations.",
+            "Added tests for role defaults, family separation, script specimen profiles and legacy typography configuration.",
+        ],
+    },
     ReleaseEntry {version:APP_VERSION,title:"25-STYLE SYSTEM & IMMERSIVE WELCOME",subtitle:"Independent component systems and interactive product tour",summary:"Adds 25 independently selectable component styles, extends the design system to 25 themes × 25 styles, and introduces an animated, interactive Getting Started experience.",changes:&[
      "Added 25 structural styles with distinct panel, card, control, spacing, density and button treatments.",
      "Added a unified Appearance Studio with Themes and Styles tabs, independent category dropdowns and live search.",
@@ -219,7 +241,12 @@ mod tests {
 
     #[test]
     fn direct_dependencies_have_versions_and_upstream_links() {
-        assert_eq!(DIRECT_DEPENDENCIES.len(), 8);
+        assert_eq!(DIRECT_DEPENDENCIES.len(), 9);
+        assert!(DIRECT_DEPENDENCIES.iter().any(|dependency| {
+            dependency.name == "fontique"
+                && dependency.version == "0.13.0"
+                && dependency.url == "https://crates.io/crates/fontique"
+        }));
         for dependency in DIRECT_DEPENDENCIES {
             assert!(!dependency.name.trim().is_empty());
             assert!(!dependency.version.trim().is_empty());
