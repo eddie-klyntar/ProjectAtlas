@@ -190,14 +190,28 @@ mod tests {
 
     #[test]
     fn style_structural_signatures_are_all_distinct() {
-        let signatures: HashSet<(u8,u8,u8,u32,i8,i8,u32,u32,u32,u32,u32,u32,u8,u8,bool,bool)> =
-            StyleId::ALL.iter().map(|id| {
-                let s = style_spec(*id);
-                (s.panel_radius, s.card_radius, s.control_radius, s.border_width.to_bits(),
-                 s.panel_padding, s.card_padding, s.button_padding_x.to_bits(), s.button_padding_y.to_bits(),
-                 s.spacing_x.to_bits(), s.spacing_y.to_bits(), s.button_height.to_bits(), s.row_height.to_bits(),
-                 s.surface as u8, s.button as u8, s.accent_rail, s.strong_separators)
-            }).collect();
+        let signatures: HashSet<String> = StyleId::ALL.iter().map(|id| {
+            let style = style_spec(*id);
+            [
+                style.panel_radius.to_string(),
+                style.card_radius.to_string(),
+                style.control_radius.to_string(),
+                style.border_width.to_bits().to_string(),
+                style.panel_padding.to_string(),
+                style.card_padding.to_string(),
+                style.button_padding_x.to_bits().to_string(),
+                style.button_padding_y.to_bits().to_string(),
+                style.spacing_x.to_bits().to_string(),
+                style.spacing_y.to_bits().to_string(),
+                style.button_height.to_bits().to_string(),
+                style.row_height.to_bits().to_string(),
+                format!("{:?}", style.surface),
+                format!("{:?}", style.button),
+                format!("{:?}", style.density),
+                style.accent_rail.to_string(),
+                style.strong_separators.to_string(),
+            ].join("|")
+        }).collect();
         assert_eq!(signatures.len(), 25);
     }
 
