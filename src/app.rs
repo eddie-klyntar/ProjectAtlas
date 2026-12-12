@@ -1380,6 +1380,233 @@ finally in one view.").size(27.0).strong().color(theme.text));
         });
     }
 
+    fn render_typography(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme;
+        let mut changed = false;
+        let mut refresh_fonts = false;
+
+        panel(ui, &theme, "TYPOGRAPHY FOUNDATION",
+            "A complete hierarchy for product identity, reading, interface controls, metrics and code.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("INSTALLED SYSTEM FAMILIES").strong().size(9.0)
+                        .color(theme.readable_accent(theme.cyan, theme.panel)));
+                    ui.label(RichText::new(format!("{} families discovered", self.font_catalog.family_names().len()))
+                        .size(9.0).color(theme.muted));
+                    if ui.button("↻  Refresh font catalogue").clicked() { refresh_fonts = true; }
+                });
+                ui.add_space(5.0);
+                ui.label(RichText::new("ProjectAtlas discovers fonts installed on this machine and loads only the faces you assign. Font files are not copied into the application.")
+                    .size(10.0).color(theme.muted));
+            });
+
+        if refresh_fonts {
+            self.font_catalog.refresh();
+            changed = true;
+            self.status = format!("Font catalogue refreshed · {} families discovered.", self.font_catalog.family_names().len());
+        }
+
+        panel(ui, &theme, "SEMANTIC FONT ROLES",
+            "Choose a distinct installed family for each typographic job. Role weights are matched from the selected family where available.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("ASSIGN FAMILY TO").size(9.0).strong().color(theme.muted));
+                    if ui.selectable_label(!self.font_target_script, "Type role").clicked() { self.font_target_script = false; }
+                    if ui.selectable_label(self.font_target_script, "Script profile").clicked() { self.font_target_script = true; }
+                });
+                ui.add_space(5.0);
+
+                if self.font_target_script {
+                    egui::ComboBox::from_id_salt("typography-script-role")
+                        .selected_text(self.script_role.label())
+                        .width(310.0)
+                        .show_ui(ui, |ui| {
+                            for role in ScriptRole::ALL {
+                                ui.selectable_value(&mut self.script_role, role, role.label());
+                            }
+                        });
+                    ui.label(RichText::new("This family is preferred for the selected writing system. Unsupported glyphs continue to use native system fallback.")
+                        .size(9.0).color(theme.muted));
+                } else {
+                    egui::ComboBox::from_id_salt("typography-font-role")
+                        .selected_text(self.font_role.label())
+                        .width(310.0)
+                        .show_ui(ui, |ui| {
+                            for role in FontRole::ALL {
+                                ui.selectable_value(&mut self.font_role, role, role.label());
+                            }
+                        });
+                    ui.label(RichText::new(self.font_role.description()).size(9.0).color(theme.muted));
+                }
+
+                ui.add_space(8.0);
+                ui.add_sized(Vec2::new(340.0, 29.0),
+                    egui::TextEdit::singleline(&mut self.font_search).hint_text("Search installed font families…"));
+            });
+
+        let matches = self.font_catalog.matching_families(&self.font_search, 150);
+        let active_family = if self.font_target_script {
+            self.script_role.family(&self.config.typography.scripts).to_owned()
+        } else {
+            self.font_role.family(&self.config.typography).to_owned()
+        };
+        let target_script = self.font_target_script;
+        let target_script_role = self.script_role;
+        let target_font_role = self.font_role;
+
+        panel(ui, &theme, "AVAILABLE FONT FAMILIES",
+            if target_script {
+                "Assign a local face to the selected script profile, or leave it on native system fallback."
+            } else {
+                "Select a family to update the current semantic role. The chosen face is loaded locally when applied."
+            }, |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{} MATCHING FAMILIES", matches.len()))
+                        .size(8.5).strong().color(theme.muted));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Use system fallback").clicked() {
+                            if target_script {
+                                target_script_role.set_family(&mut self.config.typography.scripts, String::new());
+                            } else {
+                                target_font_role.set_family(&mut self.config.typography, String::new());
+                            }
+                            changed = true;
+                        }
+                    });
+                });
+                egui::ScrollArea::vertical().id_salt("typography-font-family-list")
+                    .max_height(225.0).auto_shrink([false, false]).show(panel_ui, |ui| {
+                        egui::Grid::new("typography-font-family-grid")
+                            .num_columns(3).spacing(Vec2::new(8.0, 5.0)).show(ui, |grid| {
+                                for (index, family) in matches.iter().enumerate() {
+                                    let active = family.eq_ignore_ascii_case(&active_family);
+                                    let label = if active { format!("✓  {family}") } else { family.clone() };
+                                    if grid.selectable_label(active, label).clicked() {
+                                        if target_script {
+                                            target_script_role.set_family(&mut self.config.typography.scripts, family.clone());
+                                        } else {
+                                            target_font_role.set_family(&mut self.config.typography, family.clone());
+                                        }
+                                        changed = true;
+                                    }
+                                    if (index + 1) % 3 == 0 { grid.end_row(); }
+                                }
+                            });
+                    });
+                if active_family.is_empty() {
+                    empty_hint(panel_ui, &theme, "Using native system font fallback.");
+                } else {
+                    panel_ui.label(RichText::new(format!("Current selection · {active_family}"))
+                        .size(9.0).color(theme.readable_accent(theme.cyan, theme.panel)));
+                }
+            });
+
+        panel(ui, &theme, "SCALE, TRACKING & TEXT TREATMENT",
+            "Tune the type hierarchy and the welcome title treatment without changing the selected theme or component style.", |panel_ui| {
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("GLOBAL TYPE SCALE").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.scale, 0.85..=1.25).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("HEADING LETTER SPACING").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.heading_tracking, -0.5..=2.0).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("METRIC LETTER SPACING").size(8.5).strong().color(theme.muted));
+                    if ui.add(egui::Slider::new(&mut self.config.typography.metric_tracking, -0.5..=2.0).step_by(0.05)).changed() {
+                        changed = true;
+                    }
+                });
+                egui::ComboBox::from_id_salt("typography-title-effect")
+                    .selected_text(self.config.typography.title_effect.label())
+                    .width(220.0)
+                    .show_ui(panel_ui, |ui| {
+                        for effect in TextEffect::ALL {
+                            if ui.selectable_value(&mut self.config.typography.title_effect, effect, effect.label()).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+                if panel_ui.checkbox(&mut self.config.typography.animate_welcome_text, "Animate welcome title entrance").changed() {
+                    changed = true;
+                }
+                if panel_ui.button("Restore typography defaults").clicked() {
+                    self.config.typography = TypographyConfig::default();
+                    self.font_role = FontRole::Body;
+                    self.script_role = ScriptRole::Devanagari;
+                    self.font_search.clear();
+                    changed = true;
+                }
+            });
+
+        panel(ui, &theme, "LIVE TYPE SPECIMEN",
+            "The same semantic roles used throughout the application, shown together for comparison.", |panel_ui| {
+                panel_ui.label(RichText::new("A clearer view of your development world.")
+                    .font(FontRole::Display.font_id(&self.config.typography, 29.0))
+                    .strong()
+                    .extra_letter_spacing(self.config.typography.heading_tracking)
+                    .color(theme.text));
+                panel_ui.add_space(3.0);
+                panel_ui.label(RichText::new("Page headings create hierarchy. Body copy stays calm and readable. Controls remain compact, while important numbers receive their own visual voice.")
+                    .font(FontRole::Body.font_id(&self.config.typography, 12.5)).color(theme.muted));
+                panel_ui.add_space(9.0);
+                panel_ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("529")
+                        .text_style(egui::TextStyle::Name("projectatlas-metric".into()))
+                        .strong()
+                        .extra_letter_spacing(self.config.typography.metric_tracking)
+                        .color(theme.readable_accent(theme.blue, theme.panel)));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("DISCOVERED PROJECTS").font(FontRole::Interface.font_id(&self.config.typography, 9.0)).strong().color(theme.muted));
+                        ui.label(RichText::new("A metric with deliberate emphasis").font(FontRole::Body.font_id(&self.config.typography, 10.0)).color(theme.muted));
+                    });
+                });
+                panel_ui.add_space(7.0);
+                Frame::new().fill(theme.extreme_bg).stroke(Stroke::new(1.0, theme.border))
+                    .corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(10))
+                    .show(panel_ui, |ui| {
+                        ui.label(RichText::new("fn main() {  discover_workspace();  }")
+                            .font(FontRole::Code.font_id(&self.config.typography, 12.0)).color(theme.text));
+                        ui.label(RichText::new(r"D:\Development\ProjectAtlas")
+                            .font(FontRole::Code.font_id(&self.config.typography, 10.5)).color(theme.muted));
+                    });
+            });
+
+        panel(ui, &theme, "SCRIPT & LANGUAGE PROFILES",
+            "Language identity is script-aware. Dedicated local families are optional; missing scripts continue through native system fallback.", |panel_ui| {
+                egui::Grid::new("typography-script-specimen-grid")
+                    .num_columns(2).spacing(Vec2::new(18.0, 10.0)).show(panel_ui, |grid| {
+                        for (index, script) in ScriptRole::ALL.iter().copied().enumerate() {
+                            grid.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new(script.label()).size(8.5).strong().color(theme.text));
+                                    if script == self.script_role { tag(ui, "EDITING", theme.cyan, &theme); }
+                                });
+                                ui.label(RichText::new(script.sample())
+                                    .font(script.font_id(16.0, &self.config.typography))
+                                    .color(theme.text));
+                                let family = script.family(&self.config.typography.scripts);
+                                ui.label(RichText::new(if family.is_empty() {
+                                    "Native system fallback".to_owned()
+                                } else {
+                                    family.to_owned()
+                                }).size(8.0).color(theme.muted));
+                            });
+                            if index % 2 == 1 { grid.end_row(); }
+                        }
+                    });
+            });
+
+        if changed {
+            save_config(&self.config);
+            self.status = "Typography preferences saved and applied.".to_owned();
+            let ctx = ui.ctx().clone();
+            self.configure_context(&ctx);
+        }
+    }
+
     fn render_settings(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme;
         let mut selected_theme = None;

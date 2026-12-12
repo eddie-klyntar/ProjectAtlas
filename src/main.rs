@@ -20,9 +20,8 @@ fn main() -> eframe::Result {
         "ProjectAtlas · Development Observatory",
         options,
         Box::new(|creation_context| {
-            let app = app::ProjectAtlasApp::new();
-            app::configure_theme(&creation_context.egui_ctx, app.config.theme);
-            styles::configure_style(&creation_context.egui_ctx, app.config.style);
+            let mut app = app::ProjectAtlasApp::new();
+            app.configure_context(&creation_context.egui_ctx);
             Ok(Box::new(app))
         }),
     )
