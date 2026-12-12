@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use crate::themes::ThemeId;
+use crate::styles::StyleId;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,6 +14,8 @@ pub struct AppConfig {
     pub roots: Vec<ScanRoot>,
     #[serde(default)]
     pub theme: ThemeId,
+    #[serde(default)]
+    pub style: StyleId,
     /// Whether the initial welcome guide has been completed. Older configs default to false.
     #[serde(default)]
     pub welcome_completed: bool,
@@ -206,6 +209,7 @@ mod app_config_tests {
             r#"{"roots":[{"path":"D:/Development","enabled":true}]}"#,
         ).unwrap();
         assert_eq!(config.theme, ThemeId::CarbonNight);
+        assert_eq!(config.style, StyleId::ClassicDesktop);
         assert!(!config.welcome_completed);
         assert_eq!(config.roots.len(), 1);
         assert!(config.roots[0].enabled);
@@ -216,11 +220,13 @@ mod app_config_tests {
         let config = AppConfig {
             roots: Vec::new(),
             theme: ThemeId::HighContrastLight,
+            style: StyleId::TactileButtons,
             welcome_completed: true,
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.theme, ThemeId::HighContrastLight);
+        assert_eq!(restored.style, StyleId::TactileButtons);
         assert!(restored.welcome_completed);
     }
 }
