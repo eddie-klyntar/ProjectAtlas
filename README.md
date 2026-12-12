@@ -647,11 +647,13 @@ The font list is a family-name inventory, not the font binaries or a licence cer
 
 ### Typography controls
 
-- Independent local font selection for each semantic type role.
+- Independent local font selection for each semantic type role, with role-specific size and weight controls.
 - Script-specific font choices for Devanagari, Arabic, Bengali, Tamil, Telugu, Gujarati, Gurmukhi, Japanese, Korean, Chinese, Hebrew, Cyrillic and Greek.
 - Global typography scale, heading tracking and metric tracking.
+- Separate font-size and weight controls for display, headings, body, interface, metrics, code and language labels.
 - Welcome title treatment: clean, soft shadow or fine outline.
-- Subtle animated entrance motion for welcome hero text; the rest of the interface remains calm and stable.
+- Subtle animated entrance motion for welcome hero text, using a restrained fade and upward settle; the rest of the interface remains calm and stable.
+- The active font roles now feed the actual native app startup, navigation, page heading, welcome hero, numeric metric, language label and code/path specimens.
 - Font catalog refresh for fonts installed while ProjectAtlas is running.
 - Backward-compatible local preferences; upgrading does not reset scan roots, snapshots, theme or component style.
 
