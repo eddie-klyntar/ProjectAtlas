@@ -754,6 +754,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
 
         ui.columns(2, |columns| {
             panel(&mut columns[0], &theme, eyebrow, "GUIDED PRODUCT TOUR", |ui| {
+                let control_style = style_for_ui(ui);
                 ui.label(RichText::new(headline).size(24.0).strong().color(theme.text));
                 ui.add_space(8.0);
                 ui.label(RichText::new(description).size(11.5).color(theme.muted));
@@ -764,8 +765,8 @@ finally in one view.").size(27.0).strong().color(theme.text));
                             RichText::new("＋  Choose a folder").strong().color(theme.accent_text(theme.blue)),
                         )
                         .fill(theme.blue)
-                        .corner_radius(CornerRadius::same(style_for_ui(ui).control_radius))
-                        .min_size(Vec2::new(160.0, style_for_ui(ui).button_height));
+                        .corner_radius(CornerRadius::same(control_style.control_radius))
+                        .min_size(Vec2::new(160.0, control_style.button_height));
                         if ui.add(browse).clicked() {
                             browse_folders = true;
                         }
@@ -774,9 +775,9 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         RichText::new(action_label).strong().color(theme.text),
                     )
                     .fill(theme.panel_hi)
-                    .stroke(Stroke::new(style_for_ui(ui).border_width, theme.border))
-                    .corner_radius(CornerRadius::same(style_for_ui(ui).control_radius))
-                    .min_size(Vec2::new(145.0, style_for_ui(ui).button_height));
+                    .stroke(Stroke::new(control_style.border_width, theme.border))
+                    .corner_radius(CornerRadius::same(control_style.control_radius))
+                    .min_size(Vec2::new(145.0, control_style.button_height));
                     if ui.add(action).clicked() {
                         destination = Some(action_page);
                     }
@@ -789,11 +790,11 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if step < 4 {
                             if ui.add(egui::Button::new("Next step  →").fill(theme.blue)
-                                .corner_radius(CornerRadius::same(style_for_ui(ui).control_radius))).clicked() {
+                                .corner_radius(CornerRadius::same(control_style.control_radius))).clicked() {
                                 next_step = Some(step + 1);
                             }
                         } else if ui.add(egui::Button::new("Finish introduction  ✓").fill(theme.green)
-                            .corner_radius(CornerRadius::same(style_for_ui(ui).control_radius))).clicked() {
+                            .corner_radius(CornerRadius::same(control_style.control_radius))).clicked() {
                             destination = Some(Page::Overview);
                         }
                     });
