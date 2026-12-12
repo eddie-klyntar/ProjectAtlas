@@ -1,4 +1,4 @@
-# ProjectAtlas 0.1.9
+# ProjectAtlas 0.2.1-beta.1
 
 **A local-first development ecosystem observatory built with Rust and egui.**
 
@@ -6,7 +6,7 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 
 ## ProjectAtlas 0.2.0 — Visual overhaul roadmap
 
-**Status: staged beta programme.** The Themes phase and first-run welcome guide are delivered in `0.2.0-beta.1`; four further phases progressively complete the visual overhaul. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
+**Status: staged beta programme.** The 25-theme foundation and initial Getting Started page shipped in `0.2.0-beta.1`; the 25-style system and immersive welcome upgrade ship in `0.2.1-beta.1`. Typography, iconography and the final structural redesign remain future milestones. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
 
 The objective is not to ship a collection of recoloured copies. Every theme must have a recognisable visual identity, every style must have a genuinely different component treatment, and the two systems must work independently.
 
@@ -23,7 +23,7 @@ The guide explains the application's purpose and guides new users through the ma
 - Using the project catalogue, project profiles, repositories and available exports.
 - Understanding scan progress, cancellation, diagnostics and local snapshot behaviour.
 
-The guide uses the active theme, presents scan-scope and read-only guidance, summarises saved roots and snapshots when present, and offers direct actions to configure folders or open the workspace. Its completion state is stored in the existing local configuration with backward-compatible defaults, and the guide can be reopened at any time.
+The first version uses the active theme, presents scan-scope and read-only guidance, summarises saved roots and snapshots when present, and offers direct actions to configure folders or open the workspace. In 0.2.1-beta.1, Getting Started becomes an immersive native experience with an animated technical hero, a five-step interactive product tour, live theme/style selection and direct links into the workspace. Its completion state remains stored in the existing local configuration and the guide can be reopened at any time.
 
 ### The difference between Themes and Styles
 
@@ -35,9 +35,9 @@ Themes and Styles are separate settings and separate design-system layers. They 
 
 A selected theme must be usable with any selected style. Changing the theme must not silently change component geometry; changing the style must not replace the active palette. The catalogue should avoid near-duplicates that amount to a small accent-colour or corner-radius adjustment.
 
-### Initial planned catalogue: 35 independent presets
+### Design catalogue: 50 independent presets
 
-The initial 0.2.0 catalogue is planned to contain **25 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
+The visual system now contains **25 Themes and 25 Styles**: 50 independently selectable design presets. Themes define the colour atmosphere; Styles define the construction of components. They are deliberately different directions, not near-duplicates created by changing one accent or corner radius.
 
 #### Themes — 25 visual identities
 
@@ -71,20 +71,35 @@ The initial 0.2.0 catalogue is planned to contain **25 Themes and 10 Styles**. T
 
 Each theme must define a complete, accessible palette, including readable text, disabled states, selections, focus indicators, borders and semantic status colours. The visual identity must remain consistent across every page and control.
 
-#### Styles — 10 component systems
+#### Styles — 25 component systems
 
 | Style | Structural direction |
 |---|---|
-| **Neo-Brutalist** | Hard-edged geometry, assertive borders, block-like surfaces and deliberately visible component boundaries. |
-| **Swiss Grid** | Disciplined alignment, precise spacing, modular proportions and fine, consistent separators. The structure should feel measured and systematic. |
-| **Editorial** | Asymmetric component groupings, generous breathing room, clear content framing and strong separation between primary and supporting regions. |
-| **Industrial Panel** | Reinforced panel edges, utility rails, functional control groups and robust, instrument-like component framing. |
-| **Soft Modular** | Rounded component geometry, generous padding, softly grouped surfaces and smooth transitions between related controls. |
-| **Sharp Utility** | Square corners, restrained borders, compact component framing and minimal decorative treatment. |
-| **Compact Command** | Space-efficient controls, tight vertical rhythm, compact panels and a high-information-density component system for frequent interaction. |
-| **Technical Blueprint** | Measured outlines, grid-aware framing, precise dividers and technical annotation areas that make component boundaries explicit. |
-| **Instrument Deck** | Segmented control bays, inset readout areas, dedicated status strips and meter-like housings for data-oriented components. |
-| **Classic Desktop** | Familiar desktop-software conventions, clearly framed panes, conventional control proportions and practical, predictable component geometry. |
+| **Neo-Brutalist** | Square block geometry, oversized borders and assertive, clearly separated control surfaces. |
+| **Swiss Grid** | Strict alignment, disciplined modular spacing, fine rules and measured component proportions. |
+| **Editorial** | Generous margins, deliberate content groupings and pronounced separation between headline and supporting information. |
+| **Industrial Panel** | Reinforced frames, utility rails, robust section housings and functional control groupings. |
+| **Soft Modular** | Rounded component families, comfortable touch targets and spacious but fully opaque surface groups. |
+| **Sharp Utility** | Unrounded utility geometry, restrained outlines and tightly controlled component footprints. |
+| **Compact Command** | Dense command-oriented layouts, short controls and compressed vertical rhythm for frequent operation. |
+| **Technical Blueprint** | Precisely outlined modules, grid references, annotation-like labels and technical subdivisions. |
+| **Instrument Deck** | Segmented control bays, inset readouts, meter housings and dedicated status strips. |
+| **Classic Desktop** | Familiar desktop-software conventions, framed panes, conventional controls and practical proportions. |
+| **Terminal Matrix** | Rectangular status bands, compact command rows and strongly separated text-led control regions. |
+| **Modular Cards** | Consistent self-contained cards, clear nesting and repeatable padding across related information groups. |
+| **Data Table** | Row-first information structure, hairline separators, minimal card framing and compact record controls. |
+| **Control Room** | Command-centre groupings, high-visibility action clusters and separated status and readout bays. |
+| **Outline Minimal** | Unfilled panel surfaces, fine boundary lines and clearly separated controls with almost no ornament. |
+| **Tactile Buttons** | Large deliberate hit areas, bevel-like control edges and obvious pressed, active and inactive states. |
+| **Ledger Form** | Document-like form rows, underlined input emphasis and orderly field-to-value alignment. |
+| **Bento Blocks** | A bold block-based composition with varied module scale and clearly differentiated content zones. |
+| **Heavy Frame** | Thick outer boundaries, recessed inner regions and unmistakable separation of interface sections. |
+| **Toolbar Cluster** | Compact grouped actions, segmented tool strips and consistent spacing between operational controls. |
+| **Grid Notebook** | Notebook-like modules, aligned reading rows and fine grid-inspired separators for structured detail. |
+| **Retro Workbench** | Chunky squared housings, prominent control edges and deliberate old-school desktop proportions. |
+| **Quiet Minimal** | Large breathing spaces, almost invisible framing and hierarchy carried mainly by alignment. |
+| **High-Density Ops** | Maximum useful information per screen, compressed rows and slim, high-frequency operational controls. |
+| **Command Rail** | Narrow action rails, vertical section markers and compact segmented navigation and operation groups. |
 
 Styles must define coherent rules for buttons, inputs, cards, panels, tabs, tables, menus, tooltips, badges, dialogs, navigation items and data containers. Each style should be recognisable from its component construction even before a theme's colours are considered.
 
@@ -100,7 +115,7 @@ At this stage, the existing sidebar, navigation, page composition, dashboard str
 
 #### Phase 2 — Style system
 
-Introduce the 10 independent component styles and a separate Style section in Settings. Define reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
+Introduce the 25 independent component styles and a separate Style section in Settings. The 0.2.1-beta.1 Styles milestone delivers all 25 structural presets, independent persistence and reusable component rules for geometry, dimensions, spacing, borders, control construction and surface framing.
 
 The selected style must combine with every theme. The existing macro-layout and page hierarchy remain intact; this phase changes how existing components are constructed, not where the application's major sections live.
 
@@ -140,13 +155,25 @@ The dashboard must become more informative and visually compelling, not merely m
 - Phases 1–4 preserve the existing macro-layout, sidebar and information architecture while progressively replacing the visual design system.
 - Phase 5 is the point at which the sidebar, dashboard, page composition and information hierarchy are structurally redesigned.
 - Themes and Styles remain independent, separately selectable settings. Every theme/style combination must be coherent and usable.
-- All 35 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
+- All 50 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
 - The welcome experience is part of the 0.2.0 introduction and must be visually polished, informative and replayable.
 - Each phase should be implemented and validated as a distinct milestone before progressing to the next. The full overhaul should not be forced into one unreviewable change.
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the 0.2.0 direction and initial 35-preset catalogue. The 25-theme system and guided welcome experience are introduced in `0.2.0-beta.1`; the 10 styles, typography, iconography and structural redesign remain subsequent milestones.
+**Roadmap status:** The 25-theme system arrived in `0.2.0-beta.1`; the independent 25-style system and enhanced welcome experience arrive in `0.2.1-beta.1`. Typography, iconography and the complete structural redesign remain subsequent milestones.
+
+---
+
+## What is in 0.2.1-beta.1
+
+- Added 25 independent component styles, bringing the design catalogue to 25 themes × 25 styles.
+- Added a separate, persistent Style gallery in Settings; selecting a style does not change the active colour theme.
+- Added style tokens for panel/card/control geometry, border weight, density, spacing, padding, surface treatment and button construction.
+- Applied style tokens to native controls and shared application components, including panels, metric cards, definition cards, badges, navigation and both theme/style preview galleries.
+- Rebuilt Getting Started with an animated native technical hero, five interactive tour steps, progress navigation, direct product actions and live theme/style personalisation.
+- Kept the welcome guide replayable, with first-run completion and all earlier scan-root/theme configuration preserved.
+- Added style-catalogue uniqueness, structural-signature and configuration-persistence regression tests.
 
 ---
 
