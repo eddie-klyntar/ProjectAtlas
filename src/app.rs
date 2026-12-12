@@ -1430,6 +1430,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                                                             id,
                                                             self.config.theme,
                                                             tile_width,
+                                                            116.0,
                                                         ) {
                                                             selected_theme = Some(id);
                                                         }
@@ -1531,6 +1532,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                                                             self.config.style,
                                                             &theme,
                                                             tile_width,
+                                                            164.0,
                                                         ) {
                                                             selected_style = Some(id);
                                                         }
@@ -1966,7 +1968,17 @@ fn appearance_grid_tile_width(available_width: f32, columns: usize, gap: f32) ->
     ((available_width - gap * count.saturating_sub(1) as f32) / count as f32).max(180.0)
 }
 
-fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId, tile_width: f32) -> bool {
+fn card_inner_min_height(tile_height: f32, vertical_padding: f32) -> f32 {
+    (tile_height - vertical_padding * 2.0 - 2.0).max(64.0)
+}
+
+fn theme_card(
+    ui: &mut egui::Ui,
+    id: ThemeId,
+    selected: ThemeId,
+    tile_width: f32,
+    tile_height: f32,
+) -> bool {
     let palette = theme_palette(id);
     let active = id == selected;
     let style = style_for_ui(ui);
@@ -1985,7 +1997,7 @@ fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId, tile_width: f32
 
     let response = frame.show(ui, |ui| {
         ui.set_width(inner_width);
-        ui.set_min_height(88.0);
+        ui.set_min_height(card_inner_min_height(tile_height, horizontal_padding));
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(palette.name)
@@ -2037,6 +2049,7 @@ fn style_card(
     selected: StyleId,
     theme: &ThemePalette,
     tile_width: f32,
+    tile_height: f32,
 ) -> bool {
     let spec = style_spec(id);
     let active = id == selected;
@@ -2053,7 +2066,10 @@ fn style_card(
         .inner_margin(egui::Margin::same(spec.card_padding))
         .show(ui, |ui| {
             ui.set_width(inner_width);
-            ui.set_min_height(132.0);
+            ui.set_min_height(card_inner_min_height(
+                tile_height,
+                spec.card_padding as f32,
+            ));
 
             ui.horizontal(|ui| {
                 ui.label(
@@ -2261,6 +2277,25 @@ mod project_catalogue_tests {
         let width = appearance_grid_tile_width(1_350.0, 4, 10.0);
         assert!(width >= 250.0);
         assert!(width * 4.0 + 30.0 <= 1_350.0 + 0.1);
+    }
+
+    #[test]
+    fn preview_tiles_keep_equal_outer_heights_across_style_padding_values() {
+        let tile_height = 164.0;
+        for id in StyleId::ALL {
+            let padding = style_spec(id).card_padding as f32;
+            let inner = card_inner_min_height(tile_height, padding);
+            let outer = inner + padding * 2.0 + 2.0;
+            assert!((outer - tile_height).abs() < 0.01);
+        }
+
+        let theme_tile_height = 116.0;
+        for id in StyleId::ALL {
+            let padding = style_spec(id).card_padding as f32;
+            let inner = card_inner_min_height(theme_tile_height, padding);
+            let outer = inner + padding * 2.0 + 2.0;
+            assert!((outer - theme_tile_height).abs() < 0.01);
+        }
     }
 
     #[test]
