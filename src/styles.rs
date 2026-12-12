@@ -108,6 +108,7 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
         let surface_fill = style.visuals.widgets.noninteractive.bg_fill;
         let extreme_fill = style.visuals.extreme_bg_color;
         let base_stroke = style.visuals.widgets.inactive.bg_stroke.color;
+        let base_foreground_width = style.visuals.widgets.inactive.fg_stroke.width;
         match spec.button {
             ButtonTreatment::Filled => {
                 style.visuals.widgets.inactive.bg_fill = base_fill;
@@ -116,12 +117,21 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
                 style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 style.visuals.widgets.hovered.bg_fill = hover_fill;
             }
-            ButtonTreatment::Flat | ButtonTreatment::TextOnly => {
+            ButtonTreatment::Flat => {
                 style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
                 style.visuals.widgets.hovered.bg_fill = hover_fill;
                 style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
                 style.visuals.widgets.active.bg_fill = active_fill;
+                style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+            }
+            ButtonTreatment::TextOnly => {
+                style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+                style.visuals.widgets.hovered.bg_fill = Color32::TRANSPARENT;
+                style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+                style.visuals.widgets.hovered.fg_stroke.width = base_foreground_width + 0.35;
+                style.visuals.widgets.active.bg_fill = Color32::TRANSPARENT;
                 style.visuals.widgets.active.bg_stroke = Stroke::NONE;
             }
             ButtonTreatment::Block => {
