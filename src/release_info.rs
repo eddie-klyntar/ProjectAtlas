@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.2.1-beta.1";
+pub const APP_VERSION: &str = "0.2.2-beta.1";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -49,6 +49,12 @@ pub const DIRECT_DEPENDENCIES: &[DependencyCredit] = &[
         version: "0.18.0",
         purpose: "Native file and folder selection dialogs.",
         url: "https://crates.io/crates/rfd",
+    },
+    DependencyCredit {
+        name: "fontique",
+        version: "0.13.0",
+        purpose: "Discovers installed system font families and loads selected local font faces for the typography system.",
+        url: "https://crates.io/crates/fontique",
     },
     DependencyCredit {
         name: "toml",

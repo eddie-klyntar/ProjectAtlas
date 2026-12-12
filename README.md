@@ -611,3 +611,50 @@ ProjectAtlas 0.1.6 was published under the `v0.1.6` tag. The tag-triggered Windo
 ### Current discovery limitations
 
 Workspace members must have a recognised project marker (for example `Cargo.toml`, `package.json`, `go.mod`, `.csproj` or `build.gradle`) to appear as independent members. Workspace globbing is intentionally bounded and is not a complete implementation of each ecosystem's package-manager specification. Heuristic discovery only promotes a directory when supported entry-point and source-layout evidence meet the minimum threshold. Framework/dependency graph resolution remains outside this release.
+
+
+## 0.2.2 Typography Edition
+
+The Typography Edition is a complete type system rather than a headline-font swap. It gives each semantic role an independent family and hierarchy:
+
+- **Display:** high-character identity for the welcome hero and major product statements.
+- **Headings:** clear page, section and component hierarchy.
+- **Body:** comfortable long-form reading, explanations and documentation.
+- **Interface:** navigation, buttons, filters, settings and compact labels.
+- **Metrics:** recognisable numerals for project counts, source volume and code lines.
+- **Code:** monospaced paths, identifiers and technical snippets.
+- **Language labels:** a consistent identity for language and framework names.
+
+### Local font catalogue
+
+The Typography Studio discovers installed font families and loads only selected font faces into egui. It does not bundle the user's font directory or copy unlicensed font files into ProjectAtlas. If a family is not installed, the corresponding role falls back safely to the default renderer/system font stack.
+
+Initial candidates from the maintainer's font catalogue:
+
+| Role | Preferred family | Alternate / notes |
+|---|---|---|
+| Display and headings | Apparat | Use available semibold / bold / heavy faces for hierarchy. |
+| Body and interface | Manrope | Regular for body, medium for controls, bold for emphasis. |
+| Metrics | Bahnschrift | A technical, compact numeral voice. |
+| Code and paths | Cascadia Code | Cascadia Mono is an alternate monospaced family. |
+| Devanagari | Mangal | Nirmala UI is an alternate candidate. |
+| Japanese | Yu Gothic | Use local/system fallback if not installed. |
+| Korean | Malgun Gothic | Use local/system fallback if not installed. |
+| Chinese | NSimSun | Use local/system fallback if not installed. |
+| Other scripts | System fallback by default | Arabic, Bengali, Tamil, Telugu, Gujarati, Gurmukhi, Hebrew, Cyrillic and Greek can be assigned a verified local family in Typography Studio. |
+
+The font list is a family-name inventory, not the font binaries or a licence certificate. ProjectAtlas does not redistribute those fonts. Actual family availability is discovered on the local machine. Glyph coverage is not assumed solely from a family name; the renderer keeps system fallback available for scripts a selected face cannot render.
+
+### Typography controls
+
+- Independent local font selection for each semantic type role.
+- Script-specific font choices for Devanagari, Arabic, Bengali, Tamil, Telugu, Gujarati, Gurmukhi, Japanese, Korean, Chinese, Hebrew, Cyrillic and Greek.
+- Global typography scale, heading tracking and metric tracking.
+- Welcome title treatment: clean, soft shadow or fine outline.
+- Subtle animated entrance motion for welcome hero text; the rest of the interface remains calm and stable.
+- Font catalog refresh for fonts installed while ProjectAtlas is running.
+- Backward-compatible local preferences; upgrading does not reset scan roots, snapshots, theme or component style.
+
+### Welcome experience refinement
+
+The Getting Started page receives a more deliberate display hierarchy, refined typography and restrained motion. The existing five-step product tour, scan-root guidance, project-discovery explanation and local-first commitments remain intact.

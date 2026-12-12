@@ -4,6 +4,7 @@ mod scanner;
 mod release_info;
 mod themes;
 mod styles;
+mod typography;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
