@@ -241,7 +241,12 @@ mod tests {
 
     #[test]
     fn direct_dependencies_have_versions_and_upstream_links() {
-        assert_eq!(DIRECT_DEPENDENCIES.len(), 8);
+        assert_eq!(DIRECT_DEPENDENCIES.len(), 9);
+        assert!(DIRECT_DEPENDENCIES.iter().any(|dependency| {
+            dependency.name == "fontique"
+                && dependency.version == "0.13.0"
+                && dependency.url == "https://crates.io/crates/fontique"
+        }));
         for dependency in DIRECT_DEPENDENCIES {
             assert!(!dependency.name.trim().is_empty());
             assert!(!dependency.version.trim().is_empty());
