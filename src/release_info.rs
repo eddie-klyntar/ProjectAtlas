@@ -67,13 +67,14 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
-    ReleaseEntry {version:APP_VERSION,title:"25-PALETTE THEME SYSTEM",subtitle:"A complete selectable appearance catalogue",summary:"Introduces 25 independent light and dark themes, live appearance switching and persistent theme preferences while preserving the existing application structure.",changes:&[
+    ReleaseEntry {version:APP_VERSION,title:"25-THEME SYSTEM & GUIDED WELCOME",subtitle:"A complete appearance catalogue and first-run introduction",summary:"Introduces 25 independent light and dark themes, a responsive preview gallery, persistent appearance preferences and a guided first-run welcome page that can be reopened later.",changes:&[
      "Added 25 named palettes spanning dark, light, neutral, technical, natural, archival and high-contrast visual directions.",
-     "Added live theme selection with visual previews in the existing Settings page.",
+     "Added a responsive multi-column theme gallery with bounded cards, palette swatches and live selection in Settings.",
      "Saved the selected theme in local configuration and retained compatibility with earlier configuration files.",
      "Applied semantic theme colours across navigation, panels, cards, status states, project details, tags, dialogs and data visualisations.",
      "Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.",
-     "Preserved the existing navigation, dashboard composition, scanner behaviour and scan snapshot schema.",
+     "Added a first-launch welcome guide covering scan roots, project discovery, metrics, read-only behaviour and local data; the guide remains available from Getting Started.",
+     "Preserved the existing dashboard composition, scanner behaviour and scan snapshot schema.",
     ]},
     ReleaseEntry {version:"0.1.9",title:"PARALLEL TRAVERSAL REFINEMENT",
         subtitle: "Lower-contention file inventory collection",

@@ -6,15 +6,15 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 
 ## ProjectAtlas 0.2.0 — Visual overhaul roadmap
 
-**Status: staged beta programme.** The Themes phase is introduced in `0.2.0-beta.1`; four further phases progressively complete the 0.2.0 visual overhaul. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
+**Status: staged beta programme.** The Themes phase and first-run welcome guide are delivered in `0.2.0-beta.1`; four further phases progressively complete the visual overhaul. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
 
 The objective is not to ship a collection of recoloured copies. Every theme must have a recognisable visual identity, every style must have a genuinely different component treatment, and the two systems must work independently.
 
 ### Welcome experience and guided introduction
 
-The 0.2.0 experience begins with a polished welcome screen and guided product tour. It should feel like an intentional part of ProjectAtlas, not a generic message box or an unstyled startup dialog.
+Delivered in `0.2.0-beta.1`, the first-run welcome page introduces ProjectAtlas as a native, local-first development observatory. It is an application page rather than a disposable message box, and it remains available through **Getting Started** in the sidebar.
 
-The introduction will explain the application's purpose and guide new users through the main capabilities:
+The guide explains the application's purpose and guides new users through the main capabilities:
 
 - Selecting scan roots and understanding scan scope.
 - Discovering projects, workspaces and nested project relationships.
@@ -23,7 +23,7 @@ The introduction will explain the application's purpose and guide new users thro
 - Using the project catalogue, project profiles, repositories and available exports.
 - Understanding scan progress, cancellation, diagnostics and local snapshot behaviour.
 
-The welcome experience should use considered composition, strong typography, useful visual examples and clear actions. The guided tour should be available again after initial onboarding so users can revisit it when needed.
+The guide uses the active theme, presents scan-scope and read-only guidance, summarises saved roots and snapshots when present, and offers direct actions to configure folders or open the workspace. Its completion state is stored in the existing local configuration with backward-compatible defaults, and the guide can be reopened at any time.
 
 ### The difference between Themes and Styles
 
@@ -146,18 +146,20 @@ The dashboard must become more informative and visually compelling, not merely m
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the 0.2.0 direction and initial 35-preset catalogue. The 25-theme system is introduced in `0.2.0-beta.1`; the 10 styles, typography, iconography, welcome experience and structural redesign remain subsequent milestones.
+**Roadmap status:** This section records the 0.2.0 direction and initial 35-preset catalogue. The 25-theme system and guided welcome experience are introduced in `0.2.0-beta.1`; the 10 styles, typography, iconography and structural redesign remain subsequent milestones.
 
 ---
 
 ## What is in 0.2.0-beta.1
 
 - Added 25 independent light and dark theme presets, each with a complete semantic colour palette.
-- Added a live theme catalogue with compact visual previews in the existing Settings page.
+- Added a responsive multi-column theme catalogue with bounded cards, colour swatches, descriptions and dark/light labels in the existing Settings page.
 - Theme selection is saved locally and restored on the next launch; existing configuration files without a theme continue to load with Carbon Night as the default.
+- Added a first-launch Getting Started page with guided scan-root, project-discovery, metrics, read-only and local-data explanations; it is available again from the sidebar.
 - Applied the active palette across navigation, panels, cards, status indicators, dialogs, tags, project details and chart colours.
 - Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.
-- This milestone changes the visual palette only. The existing navigation, dashboard composition, page hierarchy, scanner and scan snapshot format remain unchanged.
+- The gallery uses a responsive two-to-five-column layout and bounded preview cards. The first-run guide is part of this milestone; its completion flag is backward-compatible with older config files.
+- The existing dashboard composition, scanner and scan snapshot format remain unchanged; the Getting Started link is a small addition to the existing sidebar.
 
 ---
 
