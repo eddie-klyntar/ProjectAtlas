@@ -100,6 +100,20 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
     let radius = CornerRadius::same(spec.control_radius);
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("projectatlas-component-style"), id));
     ctx.global_style_mut(|style| {
+        let button_border = match spec.button {
+            ButtonTreatment::Filled => spec.border_width.max(0.7),
+            ButtonTreatment::Outlined => spec.border_width.max(1.2),
+            ButtonTreatment::Flat | ButtonTreatment::TextOnly => 0.0,
+            ButtonTreatment::Block => spec.border_width.max(2.0),
+            ButtonTreatment::Beveled => spec.border_width.max(1.8),
+            ButtonTreatment::Segmented => spec.border_width.max(1.0),
+            ButtonTreatment::Underline => spec.border_width.max(0.8),
+            ButtonTreatment::Terminal => spec.border_width.max(1.4),
+        };
+        style.visuals.widgets.inactive.bg_stroke.width = button_border;
+        style.visuals.widgets.hovered.bg_stroke.width = (button_border + 0.5).max(0.8);
+        style.visuals.widgets.active.bg_stroke.width = button_border + 0.8;
+        style.visuals.widgets.open.bg_stroke.width = button_border;
         style.spacing.item_spacing = Vec2::new(spec.spacing_x, spec.spacing_y);
         style.spacing.button_padding = Vec2::new(spec.button_padding_x, spec.button_padding_y);
         style.spacing.interact_size = Vec2::new(40.0, spec.row_height);

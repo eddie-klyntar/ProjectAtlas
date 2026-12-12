@@ -1273,7 +1273,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 ui.label(RichText::new("Styles change component geometry, spacing and construction—not colour palettes.").size(9.0).color(theme.muted));
             });
             ui.add_space(10.0);
-            let column_count = theme_grid_columns(ui.available_width());
+            let column_count = style_grid_columns(ui.available_width());
             ui.columns(column_count, |columns| {
                 for (index, style_id) in StyleId::ALL.iter().copied().enumerate() {
                     let column_index = index % column_count;
@@ -1517,14 +1517,13 @@ fn welcome_hero_canvas(ui: &mut egui::Ui, theme: &ThemePalette, step: usize) {
     let style = style_for_ui(ui);
     let time = ui.ctx().input(|input| input.time) as f32;
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
-    let width = ui.available_width();
     Frame::new()
         .fill(theme.panel)
         .stroke(Stroke::new(style.border_width.max(1.0), theme.border))
         .corner_radius(CornerRadius::same(style.panel_radius))
         .inner_margin(egui::Margin::same(style.panel_padding))
         .show(ui, |ui| {
-            let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 230.0), egui::Sense::hover());
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 230.0), egui::Sense::hover());
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, CornerRadius::same(style.card_radius), theme.panel_hi);
 
@@ -1662,7 +1661,11 @@ fn panel<R>(
                 ui.label(RichText::new(title).size(11.5).strong().color(theme.text));
             });
             ui.label(RichText::new(subtitle).size(9.5).color(theme.muted));
-            ui.add_space(style.spacing_y);
+            if style.strong_separators {
+                ui.separator();
+            } else {
+                ui.add_space(style.spacing_y);
+            }
             add(ui)
         });
     if style.accent_rail {
@@ -1742,7 +1745,7 @@ fn style_card(ui: &mut egui::Ui, id: StyleId, selected: StyleId, theme: &ThemePa
             ui.horizontal(|ui| {
                 let sample_fill = match spec.button {
                     ButtonTreatment::Filled | ButtonTreatment::Block => theme.blue,
-                    ButtonTreatment::Inset | ButtonTreatment::Terminal => theme.extreme_bg,
+                    ButtonTreatment::Terminal => theme.extreme_bg,
                     ButtonTreatment::Beveled => theme.panel_hi,
                     _ => theme.background,
                 };
