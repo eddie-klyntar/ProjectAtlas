@@ -69,7 +69,9 @@ pub struct ReleaseEntry {
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
     ReleaseEntry {version:APP_VERSION,title:"25-STYLE SYSTEM & IMMERSIVE WELCOME",subtitle:"Independent component systems and interactive product tour",summary:"Adds 25 independently selectable component styles, extends the design system to 25 themes × 25 styles, and introduces an animated, interactive Getting Started experience.",changes:&[
      "Added 25 structural styles with distinct panel, card, control, spacing, density and button treatments.",
-     "Added a separate Style gallery in Settings; style selection persists independently from the active colour theme.",
+     "Added a unified Appearance Studio with Themes and Styles tabs, independent category dropdowns and live search.",
+     "Replaced uneven column stacks with fixed-width row-major grids, consistent preview tiles and bounded internal scrolling for both catalogues.",
+     "Style selection persists independently from the active colour theme.",
      "Applied style tokens to native egui controls, panels, cards, navigation, badges and preview components.",
      "Rebuilt Getting Started with an animated native canvas, guided multi-step tour, direct actions and live theme/style personalisation.",
      "Preserved the v0.2.0 theme catalogue, scan roots, snapshots and scanner behaviour.",

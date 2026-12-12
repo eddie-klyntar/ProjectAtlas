@@ -12,6 +12,75 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::thread;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AppearanceSection {
+    #[default]
+    Themes,
+    Styles,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ThemeFilter {
+    #[default]
+    All,
+    Dark,
+    Light,
+    HighContrast,
+}
+
+impl ThemeFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Dark, Self::Light, Self::HighContrast];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All themes",
+            Self::Dark => "Dark themes",
+            Self::Light => "Light themes",
+            Self::HighContrast => "High contrast",
+        }
+    }
+
+    fn matches(self, id: ThemeId, palette: &ThemePalette) -> bool {
+        match self {
+            Self::All => true,
+            Self::Dark => palette.is_dark && !matches!(id, ThemeId::HighContrastDark),
+            Self::Light => !palette.is_dark && !matches!(id, ThemeId::HighContrastLight),
+            Self::HighContrast => matches!(id, ThemeId::HighContrastDark | ThemeId::HighContrastLight),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum StyleFilter {
+    #[default]
+    All,
+    Compact,
+    Balanced,
+    Airy,
+}
+
+impl StyleFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Compact, Self::Balanced, Self::Airy];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All styles",
+            Self::Compact => "Dense / compact",
+            Self::Balanced => "Balanced",
+            Self::Airy => "Airy / spacious",
+        }
+    }
+
+    fn matches(self, density: crate::styles::Density) -> bool {
+        match self {
+            Self::All => true,
+            Self::Compact => density == crate::styles::Density::Compact,
+            Self::Balanced => density == crate::styles::Density::Balanced,
+            Self::Airy => density == crate::styles::Density::Airy,
+        }
+    }
+}
+
 pub struct ProjectAtlasApp {
     pub config: AppConfig,
     theme: ThemePalette,
@@ -29,6 +98,11 @@ pub struct ProjectAtlasApp {
     show_drive_scan_warning: bool,
     force_full_reanalysis: bool,
     welcome_step: usize,
+    appearance_section: AppearanceSection,
+    theme_filter: ThemeFilter,
+    style_filter: StyleFilter,
+    theme_search: String,
+    style_search: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +164,11 @@ impl ProjectAtlasApp {
             show_drive_scan_warning: false,
             force_full_reanalysis: false,
             welcome_step: 0,
+            appearance_section: AppearanceSection::Themes,
+            theme_filter: ThemeFilter::All,
+            style_filter: StyleFilter::All,
+            theme_search: String::new(),
+            style_search: String::new(),
         }
     }
 
@@ -1233,66 +1312,259 @@ finally in one view.").size(27.0).strong().color(theme.text));
     }
 
     fn render_settings(&mut self, ui: &mut egui::Ui) {
-        let mut theme = self.theme;
-        let current_theme = self.config.theme;
+        let theme = self.theme;
         let mut selected_theme = None;
-        panel(ui, &theme, "APPEARANCE THEMES", "Choose from 25 complete, independent light and dark colour systems", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("ACTIVE THEME  ·  {}", theme.name)).size(10.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
-                ui.label(RichText::new("Select a card to preview and save it immediately.").size(9.0).color(theme.muted));
-            });
-            ui.add_space(10.0);
-            let column_count = theme_grid_columns(ui.available_width());
-            ui.columns(column_count, |columns| {
-                for (index, theme_id) in ThemeId::ALL.iter().copied().enumerate() {
-                    let column_index = index % column_count;
-                    columns[column_index].vertical(|column_ui| {
-                        if theme_card(column_ui, theme_id, current_theme) {
-                            selected_theme = Some(theme_id);
-                        }
-                        column_ui.add_space(8.0);
+        let mut selected_style = None;
+
+        panel(
+            ui,
+            &theme,
+            "APPEARANCE STUDIO",
+            "Choose a colour theme and a component style independently. Only one catalogue is shown at a time.",
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let themes_selected = self.appearance_section == AppearanceSection::Themes;
+                    let styles_selected = self.appearance_section == AppearanceSection::Styles;
+
+                    if ui.selectable_label(
+                        themes_selected,
+                        RichText::new("◈  THEMES  ·  25").strong(),
+                    ).clicked() {
+                        self.appearance_section = AppearanceSection::Themes;
+                    }
+
+                    if ui.selectable_label(
+                        styles_selected,
+                        RichText::new("▦  STYLES  ·  25").strong(),
+                    ).clicked() {
+                        self.appearance_section = AppearanceSection::Styles;
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("25 × 25 independent combinations")
+                                .size(9.0)
+                                .color(theme.muted),
+                        );
                     });
+                });
+
+                ui.add_space(8.0);
+                ui.separator();
+
+                match self.appearance_section {
+                    AppearanceSection::Themes => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("ACTIVE THEME  ·  {}", theme.name))
+                                    .strong()
+                                    .color(theme.readable_accent(theme.cyan, theme.panel)),
+                            );
+
+                            egui::ComboBox::from_id_salt("appearance-theme-filter")
+                                .selected_text(self.theme_filter.label())
+                                .width(155.0)
+                                .show_ui(ui, |ui| {
+                                    for filter in ThemeFilter::ALL {
+                                        ui.selectable_value(
+                                            &mut self.theme_filter,
+                                            filter,
+                                            filter.label(),
+                                        );
+                                    }
+                                });
+
+                            ui.add_sized(
+                                Vec2::new(220.0, 27.0),
+                                egui::TextEdit::singleline(&mut self.theme_search)
+                                    .hint_text("Search themes…"),
+                            );
+                        });
+
+                        let query = self.theme_search.trim().to_lowercase();
+                        let visible: Vec<ThemeId> = ThemeId::ALL
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                let palette = theme_palette(*id);
+                                self.theme_filter.matches(*id, &palette)
+                                    && (query.is_empty()
+                                        || format!("{} {}", palette.name, palette.description)
+                                            .to_lowercase()
+                                            .contains(&query))
+                            })
+                            .collect();
+
+                        ui.add_space(7.0);
+                        ui.label(
+                            RichText::new(format!("SHOWING {} OF 25 THEMES", visible.len()))
+                                .size(8.5)
+                                .strong()
+                                .color(theme.muted),
+                        );
+                        ui.add_space(6.0);
+
+                        if visible.is_empty() {
+                            empty_hint(ui, &theme, "No themes match this filter. Try another category or search.");
+                        } else {
+                            let available_width = ui.available_width();
+                            let columns = appearance_grid_columns(available_width, 250.0, 4);
+                            let tile_width = appearance_grid_tile_width(available_width, columns, 10.0);
+
+                            egui::ScrollArea::vertical()
+                                .id_salt("appearance-theme-catalogue-scroll")
+                                .max_height(430.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |scroll_ui| {
+                                    egui::Grid::new("appearance-theme-catalogue-grid")
+                                        .num_columns(columns)
+                                        .spacing(Vec2::new(10.0, 10.0))
+                                        .show(scroll_ui, |grid_ui| {
+                                            for (index, id) in visible.iter().copied().enumerate() {
+                                                grid_ui.allocate_ui_with_layout(
+                                                    Vec2::new(tile_width, 116.0),
+                                                    Layout::top_down(Align::Min),
+                                                    |tile_ui| {
+                                                        if theme_card(
+                                                            tile_ui,
+                                                            id,
+                                                            self.config.theme,
+                                                            tile_width,
+                                                        ) {
+                                                            selected_theme = Some(id);
+                                                        }
+                                                    },
+                                                );
+
+                                                if (index + 1) % columns == 0 {
+                                                    grid_ui.end_row();
+                                                }
+                                            }
+                                        });
+                                });
+                        }
+                    }
+
+                    AppearanceSection::Styles => {
+                        let active_style = style_spec(self.config.style);
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("ACTIVE STYLE  ·  {}", active_style.name))
+                                    .strong()
+                                    .color(theme.readable_accent(theme.cyan, theme.panel)),
+                            );
+
+                            egui::ComboBox::from_id_salt("appearance-style-filter")
+                                .selected_text(self.style_filter.label())
+                                .width(155.0)
+                                .show_ui(ui, |ui| {
+                                    for filter in StyleFilter::ALL {
+                                        ui.selectable_value(
+                                            &mut self.style_filter,
+                                            filter,
+                                            filter.label(),
+                                        );
+                                    }
+                                });
+
+                            ui.add_sized(
+                                Vec2::new(220.0, 27.0),
+                                egui::TextEdit::singleline(&mut self.style_search)
+                                    .hint_text("Search styles…"),
+                            );
+                        });
+
+                        ui.label(
+                            RichText::new("Styles change component geometry, spacing, surfaces and control construction—not colour palettes.")
+                                .size(9.0)
+                                .color(theme.muted),
+                        );
+
+                        let query = self.style_search.trim().to_lowercase();
+                        let visible: Vec<StyleId> = StyleId::ALL
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                let spec = style_spec(*id);
+                                self.style_filter.matches(spec.density)
+                                    && (query.is_empty()
+                                        || format!("{} {}", spec.name, spec.description)
+                                            .to_lowercase()
+                                            .contains(&query))
+                            })
+                            .collect();
+
+                        ui.add_space(7.0);
+                        ui.label(
+                            RichText::new(format!("SHOWING {} OF 25 STYLES", visible.len()))
+                                .size(8.5)
+                                .strong()
+                                .color(theme.muted),
+                        );
+                        ui.add_space(6.0);
+
+                        if visible.is_empty() {
+                            empty_hint(ui, &theme, "No styles match this filter. Try another density or search.");
+                        } else {
+                            let available_width = ui.available_width();
+                            let columns = appearance_grid_columns(available_width, 330.0, 3);
+                            let tile_width = appearance_grid_tile_width(available_width, columns, 10.0);
+
+                            egui::ScrollArea::vertical()
+                                .id_salt("appearance-style-catalogue-scroll")
+                                .max_height(460.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |scroll_ui| {
+                                    egui::Grid::new("appearance-style-catalogue-grid")
+                                        .num_columns(columns)
+                                        .spacing(Vec2::new(10.0, 10.0))
+                                        .show(scroll_ui, |grid_ui| {
+                                            for (index, id) in visible.iter().copied().enumerate() {
+                                                grid_ui.allocate_ui_with_layout(
+                                                    Vec2::new(tile_width, 164.0),
+                                                    Layout::top_down(Align::Min),
+                                                    |tile_ui| {
+                                                        if style_card(
+                                                            tile_ui,
+                                                            id,
+                                                            self.config.style,
+                                                            &theme,
+                                                            tile_width,
+                                                        ) {
+                                                            selected_style = Some(id);
+                                                        }
+                                                    },
+                                                );
+
+                                                if (index + 1) % columns == 0 {
+                                                    grid_ui.end_row();
+                                                }
+                                            }
+                                        });
+                                });
+                        }
+                    }
                 }
-            });
-        });
+            },
+        );
+
         if let Some(theme_id) = selected_theme {
             self.config.theme = theme_id;
             self.theme = theme_palette(theme_id);
-            theme = self.theme;
             save_config(&self.config);
             configure_theme(ui.ctx(), theme_id);
             configure_style(ui.ctx(), self.config.style);
-            self.status = format!("Appearance changed to {}.", theme.name);
+            self.status = format!("Appearance theme changed to {}.", self.theme.name);
         }
-        let current_style = self.config.style;
-        let active_style = style_spec(current_style);
-        let mut selected_style = None;
-        ui.add_space(12.0);
-        panel(ui, &theme, "COMPONENT STYLES", "Choose how panels, controls, cards and navigation are constructed", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("ACTIVE STYLE  ·  {}", active_style.name)).size(10.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
-                ui.label(RichText::new("Styles change component geometry, spacing and construction—not colour palettes.").size(9.0).color(theme.muted));
-            });
-            ui.add_space(10.0);
-            let column_count = style_grid_columns(ui.available_width());
-            ui.columns(column_count, |columns| {
-                for (index, style_id) in StyleId::ALL.iter().copied().enumerate() {
-                    let column_index = index % column_count;
-                    columns[column_index].vertical(|column_ui| {
-                        if style_card(column_ui, style_id, current_style, &theme) {
-                            selected_style = Some(style_id);
-                        }
-                        column_ui.add_space(8.0);
-                    });
-                }
-            });
-        });
+
         if let Some(style_id) = selected_style {
             self.config.style = style_id;
             save_config(&self.config);
             configure_style(ui.ctx(), style_id);
             self.status = format!("Component style changed to {}.", style_spec(style_id).name);
         }
+
         ui.add_space(12.0);
         panel(ui, &theme, "SCAN ROOTS", "Select parent folders ProjectAtlas should inspect", |ui| {
             ui.horizontal(|ui| {
@@ -1678,71 +1950,134 @@ fn panel<R>(
     }
     response.inner
 }
-fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId) -> bool {
+fn appearance_grid_columns(available_width: f32, minimum_tile_width: f32, maximum_columns: usize) -> usize {
+    if !available_width.is_finite() || maximum_columns == 0 {
+        return 1;
+    }
+
+    let gap = 10.0;
+    let minimum = minimum_tile_width.max(180.0);
+    let columns = ((available_width.max(0.0) + gap) / (minimum + gap)).floor() as usize;
+    columns.clamp(1, maximum_columns)
+}
+
+fn appearance_grid_tile_width(available_width: f32, columns: usize, gap: f32) -> f32 {
+    let count = columns.max(1);
+    ((available_width - gap * count.saturating_sub(1) as f32) / count as f32).max(180.0)
+}
+
+fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId, tile_width: f32) -> bool {
     let palette = theme_palette(id);
     let active = id == selected;
     let style = style_for_ui(ui);
-    let inner_width = (ui.available_width() - 18.0).max(120.0);
+    let horizontal_padding = style.card_padding.max(6) as f32;
+    let inner_width = (tile_width - horizontal_padding * 2.0 - 4.0).max(170.0);
+
+    ui.set_width(tile_width);
     let frame = Frame::new()
         .fill(surface_fill(&palette, style.surface))
-        .stroke(Stroke::new(if active { 2.0 } else { style.border_width },
-            if active { palette.cyan } else { palette.border }))
+        .stroke(Stroke::new(
+            if active { 2.0 } else { style.border_width },
+            if active { palette.cyan } else { palette.border },
+        ))
         .corner_radius(CornerRadius::same(style.card_radius))
         .inner_margin(egui::Margin::same(style.card_padding));
+
     let response = frame.show(ui, |ui| {
         ui.set_width(inner_width);
-        ui.set_min_height(70.0);
+        ui.set_min_height(88.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(palette.name).size(11.5).strong().color(palette.text));
+            ui.label(
+                RichText::new(palette.name)
+                    .size(11.5)
+                    .strong()
+                    .color(palette.text),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(if palette.is_dark { "DARK" } else { "LIGHT" })
-                    .size(8.0).strong().color(palette.muted));
+                ui.label(
+                    RichText::new(if palette.is_dark { "DARK" } else { "LIGHT" })
+                        .size(8.0)
+                        .strong()
+                        .color(palette.muted),
+                );
             });
         });
         ui.add_space(5.0);
         ui.horizontal(|ui| {
-            for color in [palette.background, palette.panel_hi, palette.cyan,
-                palette.blue, palette.green] {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(29.0, 8.0), egui::Sense::hover());
+            for color in [
+                palette.background,
+                palette.panel_hi,
+                palette.cyan,
+                palette.blue,
+                palette.green,
+            ] {
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(29.0, 8.0),
+                    egui::Sense::hover(),
+                );
                 ui.painter().rect_filled(rect, CornerRadius::same(2), color);
             }
         });
         ui.add_space(5.0);
-        ui.label(RichText::new(palette.description).size(8.5).color(palette.muted));
+        ui.label(
+            RichText::new(palette.description)
+                .size(8.5)
+                .color(palette.muted),
+        );
     });
+
     ui.interact(response.response.rect, ui.scope_id().with(id), egui::Sense::click())
-        .on_hover_text(format!("{} · {}", palette.name, palette.description)).clicked()
+        .on_hover_text(format!("{} · {}", palette.name, palette.description))
+        .clicked()
 }
 
-fn theme_grid_columns(available_width: f32) -> usize {
-    if !available_width.is_finite() { return 2; }
-    (available_width / 232.0).floor().clamp(2.0, 5.0) as usize
-}
-
-fn style_card(ui: &mut egui::Ui, id: StyleId, selected: StyleId, theme: &ThemePalette) -> bool {
+fn style_card(
+    ui: &mut egui::Ui,
+    id: StyleId,
+    selected: StyleId,
+    theme: &ThemePalette,
+    tile_width: f32,
+) -> bool {
     let spec = style_spec(id);
     let active = id == selected;
-    let inner_width = (ui.available_width() - 18.0).max(120.0);
+    let inner_width = (tile_width - spec.card_padding as f32 * 2.0 - 4.0).max(210.0);
+
+    ui.set_width(tile_width);
     let response = Frame::new()
         .fill(surface_fill(theme, spec.surface))
-        .stroke(Stroke::new(if active { 2.0 } else { spec.border_width }, if active { theme.cyan } else { theme.border }))
+        .stroke(Stroke::new(
+            if active { 2.0 } else { spec.border_width },
+            if active { theme.cyan } else { theme.border },
+        ))
         .corner_radius(CornerRadius::same(spec.card_radius))
         .inner_margin(egui::Margin::same(spec.card_padding))
         .show(ui, |ui| {
             ui.set_width(inner_width);
-            ui.set_min_height(112.0);
+            ui.set_min_height(132.0);
+
             ui.horizontal(|ui| {
-                ui.label(RichText::new(spec.name).size(10.5).strong().color(theme.text));
+                ui.label(
+                    RichText::new(spec.name)
+                        .size(10.5)
+                        .strong()
+                        .color(theme.text),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let density = match spec.density {
                         crate::styles::Density::Compact => "DENSE",
                         crate::styles::Density::Balanced => "BALANCED",
                         crate::styles::Density::Airy => "AIRY",
                     };
-                    ui.label(RichText::new(density).size(7.0).strong().color(theme.muted));
+                    ui.label(
+                        RichText::new(density)
+                            .size(7.0)
+                            .strong()
+                            .color(theme.muted),
+                    );
                 });
             });
-            ui.add_space(5.0);
+
+            ui.add_space(7.0);
             ui.horizontal(|ui| {
                 let sample_fill = match spec.button {
                     ButtonTreatment::Filled | ButtonTreatment::Block => theme.blue,
@@ -1750,40 +2085,70 @@ fn style_card(ui: &mut egui::Ui, id: StyleId, selected: StyleId, theme: &ThemePa
                     ButtonTreatment::Beveled => theme.panel_hi,
                     _ => theme.background,
                 };
-                let sample_text = if matches!(spec.button, ButtonTreatment::Filled | ButtonTreatment::Block) {
+                let sample_text = if matches!(
+                    spec.button,
+                    ButtonTreatment::Filled | ButtonTreatment::Block
+                ) {
                     theme.accent_text(theme.blue)
-                } else { theme.text };
-                let sample_stroke = if matches!(spec.button, ButtonTreatment::Flat | ButtonTreatment::TextOnly) {
+                } else {
+                    theme.text
+                };
+                let sample_stroke = if matches!(
+                    spec.button,
+                    ButtonTreatment::Flat | ButtonTreatment::TextOnly
+                ) {
                     Stroke::NONE
-                } else { Stroke::new(spec.border_width.max(0.7), theme.border) };
+                } else {
+                    Stroke::new(spec.border_width.max(0.7), theme.border)
+                };
+
                 Frame::new()
                     .fill(surface_fill(theme, spec.surface))
                     .stroke(Stroke::new(spec.border_width, theme.border))
                     .corner_radius(CornerRadius::same(spec.panel_radius))
                     .inner_margin(Margin::same(spec.card_padding.min(8)))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Workspace").size(8.0).strong().color(theme.text));
+                        ui.set_width((inner_width * 0.55).max(105.0));
+                        ui.label(
+                            RichText::new("Workspace")
+                                .size(8.0)
+                                .strong()
+                                .color(theme.text),
+                        );
                         ui.add_space(2.0);
-                        ui.label(RichText::new("Project · Rust").size(7.0).color(theme.muted));
+                        ui.label(
+                            RichText::new("Project · Rust")
+                                .size(7.0)
+                                .color(theme.muted),
+                        );
                     });
-                let button = egui::Button::new(RichText::new("Action").size(8.0).strong().color(sample_text))
-                    .fill(sample_fill)
-                    .stroke(sample_stroke)
-                    .corner_radius(CornerRadius::same(spec.control_radius))
-                    .min_size(Vec2::new(54.0, spec.button_height.min(30.0)));
+
+                let button = egui::Button::new(
+                    RichText::new("Action")
+                        .size(8.0)
+                        .strong()
+                        .color(sample_text),
+                )
+                .fill(sample_fill)
+                .stroke(sample_stroke)
+                .corner_radius(CornerRadius::same(spec.control_radius))
+                .min_size(Vec2::new(54.0, spec.button_height.min(30.0)));
                 ui.add(button);
             });
-            ui.add_space(5.0);
-            ui.label(RichText::new(spec.description).size(8.0).color(theme.muted));
+
+            ui.add_space(7.0);
+            ui.label(
+                RichText::new(spec.description)
+                    .size(8.0)
+                    .color(theme.muted),
+            );
         });
+
     ui.interact(response.response.rect, ui.scope_id().with(id), egui::Sense::click())
-        .on_hover_text(format!("{} · {}", spec.name, spec.description)).clicked()
+        .on_hover_text(format!("{} · {}", spec.name, spec.description))
+        .clicked()
 }
 
-fn style_grid_columns(available_width: f32) -> usize {
-    if !available_width.is_finite() { return 2; }
-    (available_width / 250.0).floor().clamp(2.0, 5.0) as usize
-}
 fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){let s=style_for_ui(ui);Frame::new().fill(surface_fill(t,s.surface)).stroke(Stroke::new(s.border_width,t.border)).corner_radius(CornerRadius::same(s.card_radius)).inner_margin(egui::Margin::same(s.card_padding)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(s.spacing_y.min(8.0));ui.label(RichText::new(v).size(30.0).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
 fn language_bar(ui:&mut egui::Ui,t:&ThemePalette,l:&LanguageStat,p:f32,i:usize){let c=format!("{} project{}",l.projects_using,if l.projects_using==1{""}else{"s"});bar_row(ui,t,&l.name,&c,p,t.chart_color(i));}
 fn simple_bar(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:usize,m:f32,i:usize){bar_row(ui,t,n,&format_number(v as u64),v as f32/m.max(1.0),t.chart_color(i));}
@@ -1885,11 +2250,52 @@ mod project_catalogue_tests {
     use super::*;
 
     #[test]
-    fn theme_gallery_uses_a_responsive_bounded_column_count() {
-        assert_eq!(theme_grid_columns(1_300.0), 5);
-        assert_eq!(theme_grid_columns(820.0), 3);
-        assert_eq!(theme_grid_columns(500.0), 2);
-        assert_eq!(theme_grid_columns(f32::NAN), 2);
+    fn appearance_gallery_uses_row_grid_columns_without_overflow() {
+        assert_eq!(appearance_grid_columns(1_350.0, 250.0, 4), 4);
+        assert_eq!(appearance_grid_columns(850.0, 250.0, 4), 3);
+        assert_eq!(appearance_grid_columns(500.0, 250.0, 4), 1);
+        assert_eq!(appearance_grid_columns(1_350.0, 330.0, 3), 3);
+        assert_eq!(appearance_grid_columns(700.0, 330.0, 3), 2);
+        assert_eq!(appearance_grid_columns(f32::NAN, 250.0, 4), 1);
+
+        let width = appearance_grid_tile_width(1_350.0, 4, 10.0);
+        assert!(width >= 250.0);
+        assert!(width * 4.0 + 30.0 <= 1_350.0 + 0.1);
+    }
+
+    #[test]
+    fn theme_filters_partition_the_25_theme_catalogue() {
+        let dark = ThemeId::ALL.iter().filter(|id| {
+            ThemeFilter::Dark.matches(**id, &theme_palette(**id))
+        }).count();
+        let light = ThemeId::ALL.iter().filter(|id| {
+            ThemeFilter::Light.matches(**id, &theme_palette(**id))
+        }).count();
+        let high_contrast = ThemeId::ALL.iter().filter(|id| {
+            ThemeFilter::HighContrast.matches(**id, &theme_palette(**id))
+        }).count();
+
+        assert_eq!(ThemeId::ALL.len(), 25);
+        assert_eq!(dark + light + high_contrast, 25);
+        assert_eq!(high_contrast, 2);
+    }
+
+    #[test]
+    fn style_filters_cover_all_density_groups() {
+        let total = StyleId::ALL.len();
+        let compact = StyleId::ALL.iter().filter(|id| {
+            StyleFilter::Compact.matches(style_spec(**id).density)
+        }).count();
+        let balanced = StyleId::ALL.iter().filter(|id| {
+            StyleFilter::Balanced.matches(style_spec(**id).density)
+        }).count();
+        let airy = StyleId::ALL.iter().filter(|id| {
+            StyleFilter::Airy.matches(style_spec(**id).density)
+        }).count();
+
+        assert_eq!(total, 25);
+        assert_eq!(compact + balanced + airy, total);
+        assert!(compact > 0 && balanced > 0 && airy > 0);
     }
 
     fn fixture(name: &str, path: &str, files: usize, bytes: u64, lines: usize, language: &str, modified: Option<u64>) -> ProjectInfo {

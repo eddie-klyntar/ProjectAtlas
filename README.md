@@ -168,7 +168,8 @@ The dashboard must become more informative and visually compelling, not merely m
 ## What is in 0.2.1-beta.1
 
 - Added 25 independent component styles, bringing the design catalogue to 25 themes × 25 styles.
-- Added a separate, persistent Style gallery in Settings; selecting a style does not change the active colour theme.
+- Added a unified Appearance Studio with separate Themes and Styles tabs, independent category dropdowns and live search.
+- Replaced uneven column stacks with fixed-width row-major grids, consistent preview tiles and bounded internal gallery scrolling. Selecting a theme or style does not change the other setting.
 - Added style tokens for panel/card/control geometry, border weight, density, spacing, padding, surface treatment and button construction.
 - Applied style tokens to native controls and shared application components, including panels, metric cards, definition cards, badges, navigation and both theme/style preview galleries.
 - Rebuilt Getting Started with an animated native technical hero, five interactive tour steps, progress navigation, direct product actions and live theme/style personalisation.
