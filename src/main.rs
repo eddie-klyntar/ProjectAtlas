@@ -2,6 +2,7 @@ mod app;
 mod models;
 mod scanner;
 mod release_info;
+mod themes;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -17,8 +18,9 @@ fn main() -> eframe::Result {
         "ProjectAtlas · Development Observatory",
         options,
         Box::new(|creation_context| {
-            app::configure_theme(&creation_context.egui_ctx);
-            Ok(Box::new(app::ProjectAtlasApp::new()))
+            let app = app::ProjectAtlasApp::new();
+            app::configure_theme(&creation_context.egui_ctx, app.config.theme);
+            Ok(Box::new(app))
         }),
     )
 }

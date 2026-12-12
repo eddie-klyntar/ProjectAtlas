@@ -6,15 +6,15 @@ ProjectAtlas scans folders you explicitly select and inventories discovered proj
 
 ## ProjectAtlas 0.2.0 — Visual overhaul roadmap
 
-**Status: planned beta programme.** Version 0.2.0 will introduce a new visual identity through five deliberate, sequential phases. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
+**Status: staged beta programme.** The Themes phase and first-run welcome guide are delivered in `0.2.0-beta.1`; four further phases progressively complete the visual overhaul. The redesign is intentionally staged: the first four phases establish the visual system while preserving the existing application structure; the fifth phase applies that system to a redesigned dashboard, navigation model and application layout.
 
 The objective is not to ship a collection of recoloured copies. Every theme must have a recognisable visual identity, every style must have a genuinely different component treatment, and the two systems must work independently.
 
 ### Welcome experience and guided introduction
 
-The 0.2.0 experience begins with a polished welcome screen and guided product tour. It should feel like an intentional part of ProjectAtlas, not a generic message box or an unstyled startup dialog.
+Delivered in `0.2.0-beta.1`, the first-run welcome page introduces ProjectAtlas as a native, local-first development observatory. It is an application page rather than a disposable message box, and it remains available through **Getting Started** in the sidebar.
 
-The introduction will explain the application's purpose and guide new users through the main capabilities:
+The guide explains the application's purpose and guides new users through the main capabilities:
 
 - Selecting scan roots and understanding scan scope.
 - Discovering projects, workspaces and nested project relationships.
@@ -23,7 +23,7 @@ The introduction will explain the application's purpose and guide new users thro
 - Using the project catalogue, project profiles, repositories and available exports.
 - Understanding scan progress, cancellation, diagnostics and local snapshot behaviour.
 
-The welcome experience should use considered composition, strong typography, useful visual examples and clear actions. The guided tour should be available again after initial onboarding so users can revisit it when needed.
+The guide uses the active theme, presents scan-scope and read-only guidance, summarises saved roots and snapshots when present, and offers direct actions to configure folders or open the workspace. Its completion state is stored in the existing local configuration with backward-compatible defaults, and the guide can be reopened at any time.
 
 ### The difference between Themes and Styles
 
@@ -35,11 +35,11 @@ Themes and Styles are separate settings and separate design-system layers. They 
 
 A selected theme must be usable with any selected style. Changing the theme must not silently change component geometry; changing the style must not replace the active palette. The catalogue should avoid near-duplicates that amount to a small accent-colour or corner-radius adjustment.
 
-### Initial planned catalogue: 20 independent presets
+### Initial planned catalogue: 35 independent presets
 
-The initial 0.2.0 catalogue is planned to contain **10 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
+The initial 0.2.0 catalogue is planned to contain **25 Themes and 10 Styles**. These are deliberately different design directions, not ten variations of one dark palette and ten variations of one rounded card.
 
-#### Themes — 10 visual identities
+#### Themes — 25 visual identities
 
 | Theme | Visual direction |
 |---|---|
@@ -53,6 +53,21 @@ The initial 0.2.0 catalogue is planned to contain **10 Themes and 10 Styles**. T
 | **Violet Circuit** | Deep plum and indigo foundations with electric-violet and lilac signals. A high-contrast, deliberately chromatic digital identity. |
 | **Solar Brass** | Light sand and pale-gold surfaces, dark bronze text and brass/amber accents. A warm luminous identity, not simply another white theme. |
 | **Signal Red** | Strong neutral black-and-white foundations with confident signal-red emphasis and restrained warning/status colours. A direct, high-contrast identity built around one unmistakable signal colour. |
+| **Midnight Orchid** | Dark plum, muted violet, lavender and soft silver. A sophisticated purple palette with a quieter character than Violet Circuit. |
+| **Verdant Grove** | Forest green, moss, muted sage and warm cream. An earthy green identity with a calm, organic atmosphere. |
+| **Ocean Mist** | Pale blue-grey, deep teal and soft aqua. A light, airy counterpoint to the deeper Deep Current palette. |
+| **Desert Dusk** | Sandstone, burnt terracotta, dark umber and dusty rose. A warm, grounded palette distinct from Ember Forge. |
+| **Sakura Paper** | Blush-white surfaces, muted cherry blossom, dark plum and charcoal. A restrained pink-forward light identity. |
+| **Cobalt Lab** | Technical navy, vivid cobalt, ice blue and clean white. A precise, high-energy laboratory palette. |
+| **Copper Patina** | Oxidised teal, dark bronze, copper and muted turquoise. An industrial palette with a distinctive aged-metal character. |
+| **Monochrome Studio** | Black, white and carefully balanced greys with minimal colour noise. A neutral workspace for users who prefer restraint. |
+| **Retro Amber** | Brown-black foundations, amber signals, warm cream and muted gold. An old-school terminal direction without phosphor green. |
+| **Moss & Stone** | Warm stone, olive, muted moss and parchment. An understated natural neutral palette, separate from forest green. |
+| **Royal Indigo** | Rich indigo, cool lilac, pale silver and deep blue. An elegant, regal palette rather than a cyberpunk treatment. |
+| **Crimson Archive** | Warm ivory, ink, burgundy and archival crimson. A document-inspired light palette with a dramatic red accent. |
+| **Solar Flare** | Dark slate, bright solar yellow, orange and warm white. A high-energy palette that does not rely on red. |
+| **High Contrast Dark** | Near-black surfaces, extremely legible white text, bright yellow focus accents and clear status colours. |
+| **High Contrast Light** | White surfaces, near-black text, strong navy accents and clearly separated interface states. |
 
 Each theme must define a complete, accessible palette, including readable text, disabled states, selections, focus indicators, borders and semantic status colours. The visual identity must remain consistent across every page and control.
 
@@ -79,9 +94,9 @@ The work will progress through these five phases in order. Each phase establishe
 
 #### Phase 1 — Theme system
 
-Introduce the 10 independent themes and the theme-selection experience in Settings. Establish complete semantic colour tokens for backgrounds, surfaces, text, accents, borders, selection, focus, and status states.
+Introduce the 25 independent themes and the theme-selection experience in Settings. Establish complete semantic colour tokens for backgrounds, surfaces, text, accents, borders, selection, focus, and status states.
 
-At this stage, the existing sidebar, navigation, page composition, dashboard structure and statistics arrangement remain in place. The purpose is to transform the visual atmosphere without redesigning the application's information architecture.
+At this stage, the existing sidebar, navigation, page composition, dashboard structure and statistics arrangement remain in place. The `0.2.0-beta.1` Themes milestone delivers the 25-palette catalogue, live theme previews and persistent selection. The purpose is to transform the visual atmosphere without redesigning the application's information architecture.
 
 #### Phase 2 — Style system
 
@@ -125,13 +140,27 @@ The dashboard must become more informative and visually compelling, not merely m
 - Phases 1–4 preserve the existing macro-layout, sidebar and information architecture while progressively replacing the visual design system.
 - Phase 5 is the point at which the sidebar, dashboard, page composition and information hierarchy are structurally redesigned.
 - Themes and Styles remain independent, separately selectable settings. Every theme/style combination must be coherent and usable.
-- All 20 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
+- All 35 presets must have meaningful, distinguishable identities. Cosmetic near-duplicates do not count as separate presets.
 - The welcome experience is part of the 0.2.0 introduction and must be visually polished, informative and replayable.
 - Each phase should be implemented and validated as a distinct milestone before progressing to the next. The full overhaul should not be forced into one unreviewable change.
 
 **Implementation note:** ProjectAtlas is a native Rust/egui desktop application, not a WebView application. The visual system will therefore be implemented with native design tokens, theme definitions and reusable egui components rather than a literal CSS layer.
 
-**Roadmap status:** This section records the planned direction and initial 20-preset catalogue. It does not claim that the 0.2.0 themes, styles, onboarding or redesigned interface have already been implemented.
+**Roadmap status:** This section records the 0.2.0 direction and initial 35-preset catalogue. The 25-theme system and guided welcome experience are introduced in `0.2.0-beta.1`; the 10 styles, typography, iconography and structural redesign remain subsequent milestones.
+
+---
+
+## What is in 0.2.0-beta.1
+
+- Added 25 independent light and dark theme presets, each with a complete semantic colour palette.
+- Added a responsive multi-column theme catalogue with bounded cards, colour swatches, descriptions and dark/light labels in the existing Settings page.
+- Theme selection is saved locally and restored on the next launch; existing configuration files without a theme continue to load with Carbon Night as the default.
+- Added a first-launch Getting Started page with guided scan-root, project-discovery, metrics, read-only and local-data explanations; it is available again from the sidebar.
+- Applied the active palette across navigation, panels, cards, status indicators, dialogs, tags, project details and chart colours.
+- Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.
+- Adjusted small semantic accent text and chart series dynamically to retain readable contrast across the light and dark palettes.
+- The gallery uses a responsive two-to-five-column layout and bounded preview cards. The first-run guide is part of this milestone; its completion flag is backward-compatible with older config files.
+- The existing dashboard composition, scanner and scan snapshot format remain unchanged; the Getting Started link is a small addition to the existing sidebar.
 
 ---
 

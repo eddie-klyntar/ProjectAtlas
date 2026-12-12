@@ -1,4 +1,4 @@
-pub const APP_VERSION: &str = "0.1.9";
+pub const APP_VERSION: &str = "0.2.0-beta.1";
 
 pub struct DependencyCredit {
     pub name: &'static str,
@@ -67,9 +67,17 @@ pub struct ReleaseEntry {
 }
 
 pub const RELEASE_HISTORY: &[ReleaseEntry] = &[
-    ReleaseEntry {
-        version: APP_VERSION,
-        title: "PARALLEL TRAVERSAL REFINEMENT",
+    ReleaseEntry {version:APP_VERSION,title:"25-THEME SYSTEM & GUIDED WELCOME",subtitle:"A complete appearance catalogue and first-run introduction",summary:"Introduces 25 independent light and dark themes, a responsive preview gallery, persistent appearance preferences and a guided first-run welcome page that can be reopened later.",changes:&[
+     "Added 25 named palettes spanning dark, light, neutral, technical, natural, archival and high-contrast visual directions.",
+     "Added a responsive multi-column theme gallery with bounded cards, palette swatches and live selection in Settings.",
+     "Saved the selected theme in local configuration and retained compatibility with earlier configuration files.",
+     "Applied semantic theme colours across navigation, panels, cards, status states, project details, tags, dialogs and data visualisations.",
+     "Adjusted semantic accent text and chart series dynamically to meet contrast floors on light and dark surfaces.",
+     "Added catalogue, JSON round-trip, legacy-configuration, accent-contrast and text-contrast regression tests.",
+     "Added a first-launch welcome guide covering scan roots, project discovery, metrics, read-only behaviour and local data; the guide remains available from Getting Started.",
+     "Preserved the existing dashboard composition, scanner behaviour and scan snapshot schema.",
+    ]},
+    ReleaseEntry {version:"0.1.9",title:"PARALLEL TRAVERSAL REFINEMENT",
         subtitle: "Lower-contention file inventory collection",
         summary: "Improves large-folder traversal throughput by buffering file metadata per walker worker and merging entries into the shared inventory in bounded batches.",
         changes: &[
