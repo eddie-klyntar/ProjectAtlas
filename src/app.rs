@@ -1394,8 +1394,8 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         .size(9.0).color(theme.muted));
                     if ui.button("↻  Refresh font catalogue").clicked() { refresh_fonts = true; }
                 });
-                ui.add_space(5.0);
-                ui.label(RichText::new("ProjectAtlas discovers fonts installed on this machine and loads only the faces you assign. Font files are not copied into the application.")
+                panel_ui.add_space(5.0);
+                panel_ui.label(RichText::new("ProjectAtlas discovers fonts installed on this machine and loads only the faces you assign. Font files are not copied into the application.")
                     .size(10.0).color(theme.muted));
             });
 
@@ -1412,29 +1412,29 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     if ui.selectable_label(!self.font_target_script, "Type role").clicked() { self.font_target_script = false; }
                     if ui.selectable_label(self.font_target_script, "Script profile").clicked() { self.font_target_script = true; }
                 });
-                ui.add_space(5.0);
+                panel_ui.add_space(5.0);
 
                 if self.font_target_script {
                     egui::ComboBox::from_id_salt("typography-script-role")
                         .selected_text(self.script_role.label())
                         .width(310.0)
-                        .show_ui(ui, |ui| {
+                        .show_ui(panel_ui, |ui| {
                             for role in ScriptRole::ALL {
                                 ui.selectable_value(&mut self.script_role, role, role.label());
                             }
                         });
-                    ui.label(RichText::new("This family is preferred for the selected writing system. Unsupported glyphs continue to use native system fallback.")
+                    panel_ui.label(RichText::new("This family is preferred for the selected writing system. Unsupported glyphs continue to use native system fallback.")
                         .size(9.0).color(theme.muted));
                 } else {
                     egui::ComboBox::from_id_salt("typography-font-role")
                         .selected_text(self.font_role.label())
                         .width(310.0)
-                        .show_ui(ui, |ui| {
+                        .show_ui(panel_ui, |ui| {
                             for role in FontRole::ALL {
                                 ui.selectable_value(&mut self.font_role, role, role.label());
                             }
                         });
-                    ui.label(RichText::new(self.font_role.description()).size(9.0).color(theme.muted));
+                    panel_ui.label(RichText::new(self.font_role.description()).size(9.0).color(theme.muted));
                     let mut selected_size = self.font_role.size(&self.config.typography);
                     panel_ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("ROLE SIZE").size(8.5).strong().color(theme.muted));
@@ -1460,8 +1460,8 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     });
                 }
 
-                ui.add_space(8.0);
-                ui.add_sized(Vec2::new(340.0, 29.0),
+                panel_ui.add_space(8.0);
+                panel_ui.add_sized(Vec2::new(340.0, 29.0),
                     egui::TextEdit::singleline(&mut self.font_search).hint_text("Search installed font families…"));
             });
 
