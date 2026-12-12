@@ -1,4 +1,4 @@
-use eframe::egui::{self, CornerRadius, Margin, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,6 +100,50 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
     let radius = CornerRadius::same(spec.control_radius);
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("projectatlas-component-style"), id));
     ctx.global_style_mut(|style| {
+        // Preserve the active theme's semantic colours while changing the construction
+        // of controls. Each button family uses the selected theme's existing surfaces.
+        let base_fill = style.visuals.widgets.inactive.bg_fill;
+        let hover_fill = style.visuals.widgets.hovered.bg_fill;
+        let active_fill = style.visuals.widgets.active.bg_fill;
+        let surface_fill = style.visuals.widgets.noninteractive.bg_fill;
+        let base_stroke = style.visuals.widgets.inactive.bg_stroke.color;
+        match spec.button {
+            ButtonTreatment::Filled => {
+                style.visuals.widgets.inactive.bg_fill = base_fill;
+            }
+            ButtonTreatment::Outlined => {
+                style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                style.visuals.widgets.hovered.bg_fill = hover_fill;
+            }
+            ButtonTreatment::Flat | ButtonTreatment::TextOnly => {
+                style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+                style.visuals.widgets.hovered.bg_fill = hover_fill;
+                style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+                style.visuals.widgets.active.bg_fill = active_fill;
+                style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+            }
+            ButtonTreatment::Block => {
+                style.visuals.widgets.inactive.bg_fill = base_fill;
+            }
+            ButtonTreatment::Beveled => {
+                style.visuals.widgets.inactive.bg_fill = base_fill;
+                style.visuals.widgets.hovered.bg_fill = surface_fill;
+            }
+            ButtonTreatment::Segmented => {
+                style.visuals.widgets.inactive.bg_fill = surface_fill;
+                style.visuals.widgets.active.bg_fill = active_fill;
+                style.visuals.widgets.open.bg_fill = active_fill;
+            }
+            ButtonTreatment::Underline => {
+                style.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                style.visuals.widgets.inactive.bg_stroke = Stroke::new(spec.border_width.max(0.8), base_stroke);
+                style.visuals.widgets.hovered.bg_fill = hover_fill;
+            }
+            ButtonTreatment::Terminal => {
+                style.visuals.widgets.inactive.bg_fill = style.visuals.extreme_bg_color;
+            }
+        }
         let button_border = match spec.button {
             ButtonTreatment::Filled => spec.border_width.max(0.7),
             ButtonTreatment::Outlined => spec.border_width.max(1.2),
@@ -119,10 +163,14 @@ pub fn configure_style(ctx: &egui::Context, id: StyleId) {
         style.spacing.interact_size = Vec2::new(40.0, spec.row_height);
         style.spacing.window_margin = Margin::same(spec.panel_padding);
         style.visuals.widgets.noninteractive.corner_radius = radius;
-        style.visuals.widgets.inactive.corner_radius = radius;
-        style.visuals.widgets.hovered.corner_radius = radius;
-        style.visuals.widgets.active.corner_radius = radius;
-        style.visuals.widgets.open.corner_radius = radius;
+        let control_radius = match spec.button {
+            ButtonTreatment::Block | ButtonTreatment::Terminal | ButtonTreatment::Underline => CornerRadius::ZERO,
+            _ => radius,
+        };
+        style.visuals.widgets.inactive.corner_radius = control_radius;
+        style.visuals.widgets.hovered.corner_radius = control_radius;
+        style.visuals.widgets.active.corner_radius = control_radius;
+        style.visuals.widgets.open.corner_radius = control_radius;
     });
 }
 
@@ -158,6 +206,14 @@ mod tests {
             let encoded = serde_json::to_string(&id).unwrap();
             assert_eq!(serde_json::from_str::<StyleId>(&encoded).unwrap(), id);
         }
+    }
+
+    #[test]
+    fn all_button_and_surface_constructions_are_represented() {
+        let buttons = StyleId::ALL.iter().map(|id| style_spec(*id).button).collect::<HashSet<_>>();
+        let surfaces = StyleId::ALL.iter().map(|id| style_spec(*id).surface).collect::<HashSet<_>>();
+        assert_eq!(buttons.len(), 9);
+        assert_eq!(surfaces.len(), 10);
     }
 
     #[test]
