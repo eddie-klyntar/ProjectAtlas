@@ -380,13 +380,13 @@ impl ProjectAtlasApp {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("PROJECTATLAS")
-                                .font(FontRole.Heading.font_id(&self.config.typography, 16.0))
+                                .font(FontRole::Heading.font_id(&self.config.typography, 16.0))
                                 .strong()
                                 .color(theme.text),
                         );
                         ui.label(
                             RichText::new("DEVELOPMENT OBSERVATORY")
-                                .font(FontRole.Interface.font_id(&self.config.typography, 9.0))
+                                .font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size * 0.75))
                                 .strong()
                                 .color(theme.muted),
                         );
@@ -443,7 +443,7 @@ impl ProjectAtlasApp {
                     }));
                     ui.label(
                         RichText::new(label)
-                            .font(FontRole.Interface.font_id(&self.config.typography, 13.0))
+                            .font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size))
                             .strong()
                             .color(text_color),
                     );
@@ -549,13 +549,13 @@ impl ProjectAtlasApp {
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new(self.page.title())
-                        .font(FontRole::Heading.font_id(&self.config.typography, 28.0))
+                        .font(FontRole::Heading.font_id(&self.config.typography, self.config.typography.heading_size))
                         .strong()
                         .color(theme.text),
                 );
                 ui.label(
                     RichText::new(self.page.subtitle())
-                        .font(FontRole::Body.font_id(&self.config.typography, 12.5))
+                        .font(FontRole::Body.font_id(&self.config.typography, self.config.typography.body_size))
                         .color(theme.muted),
                 );
             });
@@ -896,7 +896,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 let control_style = style_for_ui(ui);
                 ui.label(
                     RichText::new(headline)
-                        .font(FontRole.Heading.font_id(&typography, 24.0))
+                        .font(FontRole::Heading.font_id(&typography, typography.heading_size))
                         .strong()
                         .extra_letter_spacing(typography.heading_tracking)
                         .color(theme.text),
@@ -904,7 +904,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(description)
-                        .font(FontRole.Body.font_id(&typography, 11.5))
+                        .font(FontRole::Body.font_id(&typography, typography.body_size))
                         .color(theme.muted),
                 );
                 ui.add_space(15.0);
@@ -1435,6 +1435,29 @@ finally in one view.").size(27.0).strong().color(theme.text));
                             }
                         });
                     ui.label(RichText::new(self.font_role.description()).size(9.0).color(theme.muted));
+                    let mut selected_size = self.font_role.size(&self.config.typography);
+                    panel_ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("ROLE SIZE").size(8.5).strong().color(theme.muted));
+                        if ui.add(egui::Slider::new(&mut selected_size, 7.0..=64.0).step_by(0.5)).changed() {
+                            self.font_role.set_size(&mut self.config.typography, selected_size);
+                            changed = true;
+                        }
+                    });
+                    let mut selected_weight = self.font_role.weight(&self.config.typography);
+                    panel_ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("ROLE WEIGHT").size(8.5).strong().color(theme.muted));
+                        egui::ComboBox::from_id_salt("typography-role-weight")
+                            .selected_text(selected_weight.to_string())
+                            .width(110.0)
+                            .show_ui(ui, |ui| {
+                                for weight in [300u16, 400, 500, 600, 700, 800, 900] {
+                                    if ui.selectable_value(&mut selected_weight, weight, weight.to_string()).changed() {
+                                        self.font_role.set_weight(&mut self.config.typography, weight);
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
                 }
 
                 ui.add_space(8.0);
@@ -1559,7 +1582,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         .extra_letter_spacing(self.config.typography.metric_tracking)
                         .color(theme.readable_accent(theme.blue, theme.panel)));
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("DISCOVERED PROJECTS").font(FontRole::Interface.font_id(&self.config.typography, 9.0)).strong().color(theme.muted));
+                        ui.label(RichText::new("DISCOVERED PROJECTS").font(FontRole::Interface.font_id(&self.config.typography, self.config.typography.interface_size * 0.75)).strong().color(theme.muted));
                         ui.label(RichText::new("A metric with deliberate emphasis").font(FontRole::Body.font_id(&self.config.typography, 10.0)).color(theme.muted));
                     });
                 });
@@ -2211,7 +2234,7 @@ fn welcome_hero_canvas(
                 egui::pos2(left, rect.top() + 34.0),
                 egui::Align2::LEFT_CENTER,
                 "PROJECTATLAS  /  DEVELOPMENT OBSERVATORY",
-                FontRole.Interface.font_id(typography, 9.5),
+                FontRole::Interface.font_id(typography, 9.5),
                 accent,
             );
             let title_offset = if typography.animate_welcome_text && elapsed < 0.85 {
@@ -2231,7 +2254,7 @@ fn welcome_hero_canvas(
                 &painter,
                 egui::pos2(left, rect.top() + 82.0 + title_offset),
                 "Map your development",
-                FontRole::Display.font_id(typography, 29.0),
+                FontRole::Display.font_id(typography, typography.display_size),
                 theme.text,
                 typography.title_effect,
                 title_alpha,
@@ -2240,7 +2263,7 @@ fn welcome_hero_canvas(
                 &painter,
                 egui::pos2(left, rect.top() + 118.0 + title_offset),
                 "world. Understand every layer.",
-                FontRole::Display.font_id(typography, 29.0),
+                FontRole::Display.font_id(typography, typography.display_size),
                 theme.text,
                 typography.title_effect,
                 title_alpha,
@@ -2249,7 +2272,7 @@ fn welcome_hero_canvas(
                 egui::pos2(left, rect.top() + 164.0),
                 egui::Align2::LEFT_CENTER,
                 "PROJECT DISCOVERY  /  LANGUAGE INTELLIGENCE  /  LOCAL-FIRST",
-                FontRole.Interface.font_id(typography, 9.0),
+                FontRole::Interface.font_id(typography, 9.0),
                 theme.muted,
             );
             let status = format!("FIELD GUIDE  ·  STEP {:02}/05", step + 1);
@@ -2257,7 +2280,7 @@ fn welcome_hero_canvas(
                 egui::pos2(left, rect.bottom() - 25.0),
                 egui::Align2::LEFT_CENTER,
                 status,
-                FontRole.Interface.font_id(typography, 8.5),
+                FontRole::Interface.font_id(typography, 8.5),
                 welcome_alpha(theme.text, 190),
             );
             for particle in 0..9 {
