@@ -642,7 +642,9 @@ finally in one view.").size(27.0).strong().color(theme.text));
             } else {
                 for root in &self.config.roots {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(if root.enabled { "●" } else { "○" }).color(if root.enabled { theme.green } else { theme.muted }));
+                        ui.label(RichText::new(if root.enabled { "●" } else { "○" }).color(if root.enabled {
+                            theme.readable_accent(theme.green, theme.panel)
+                        } else { theme.muted }));
                         ui.label(RichText::new(root.path.display().to_string()).color(theme.text).size(11.0));
                         if is_drive_root(&root.path) {
                             tag(ui, "WHOLE DRIVE · SLOWER", theme.amber, &theme);
@@ -727,7 +729,9 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     for root in &self.config.roots {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(if root.enabled { "●" } else { "○" })
-                                .color(if root.enabled { theme.green } else { theme.muted }));
+                                .color(if root.enabled {
+                                    theme.readable_accent(theme.green, theme.panel)
+                                } else { theme.muted }));
                             ui.label(RichText::new(root.path.display().to_string())
                                 .size(9.5).color(theme.text));
                         });
@@ -801,7 +805,10 @@ finally in one view.").size(27.0).strong().color(theme.text));
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(if project.is_collection { "≋" } else { "▣" })
-                                        .color(if project.is_collection { theme.amber } else { theme.cyan }).size(15.0));
+                                        .color(theme.readable_accent(
+                                            if project.is_collection { theme.amber } else { theme.cyan },
+                                            theme.panel,
+                                        )).size(15.0));
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(&project.name).strong().color(theme.text).size(11.0));
                                         ui.label(RichText::new(format!("{} · {} files · {} LOC",
@@ -1147,7 +1154,11 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     roots_changed |= ui.checkbox(&mut root.enabled, "").changed();
                     ui.vertical(|ui| {
                         ui.label(RichText::new(root.path.display().to_string()).color(theme.text).size(10.5));
-                        ui.label(RichText::new(if root.path.is_dir() { "Directory available" } else { "Directory not found" }).color(if root.path.is_dir() { theme.green } else { theme.red }).size(9.5));
+                        ui.label(RichText::new(if root.path.is_dir() { "Directory available" } else { "Directory not found" })
+                            .color(theme.readable_accent(
+                                if root.path.is_dir() { theme.green } else { theme.red },
+                                theme.panel,
+                            )).size(9.5));
                     });
                     if is_drive_root(&root.path) { tag(ui, "WHOLE DRIVE · CONFIRM BEFORE SCAN", theme.amber, &theme); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
