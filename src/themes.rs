@@ -74,6 +74,16 @@ impl ThemePalette {
         ensure_contrast(accent, surface, 4.5)
     }
 
+    /// Keeps badge labels readable over their tinted fill on normal and raised panels.
+    pub fn readable_tag_accent(self, accent: Color32) -> Color32 {
+        let alpha = 25.0 / 255.0;
+        let backgrounds = [
+            mix_towards(self.panel, accent, alpha),
+            mix_towards(self.panel_hi, accent, alpha),
+        ];
+        ensure_contrast_on_all(accent, &backgrounds, 4.5)
+    }
+
     /// Picks black or white label text according to the accent's actual luminance.
     pub fn accent_text(self, accent: Color32) -> Color32 {
         let channel = |value: u8| {
@@ -118,15 +128,28 @@ fn mix_towards(color: Color32, target: Color32, amount: f64) -> Color32 {
 }
 
 fn ensure_contrast(foreground: Color32, background: Color32, minimum: f64) -> Color32 {
-    if contrast_ratio(foreground, background) >= minimum { return foreground; }
+    ensure_contrast_on_all(foreground, &[background], minimum)
+}
+
+fn ensure_contrast_on_all(
+    foreground: Color32,
+    backgrounds: &[Color32],
+    minimum: f64,
+) -> Color32 {
+    if backgrounds.iter().all(|background| contrast_ratio(foreground, *background) >= minimum) {
+        return foreground;
+    }
     let mut best: Option<(f64, Color32)> = None;
     for target in [Color32::BLACK, Color32::WHITE] {
-        if contrast_ratio(target, background) < minimum { continue; }
+        if !backgrounds.iter().all(|background| contrast_ratio(target, *background) >= minimum) {
+            continue;
+        }
         let mut low = 0.0;
         let mut high = 1.0;
         for _ in 0..24 {
             let middle = (low + high) / 2.0;
-            if contrast_ratio(mix_towards(foreground, target, middle), background) >= minimum {
+            let candidate = mix_towards(foreground, target, middle);
+            if backgrounds.iter().all(|background| contrast_ratio(candidate, *background) >= minimum) {
                 high = middle;
             } else {
                 low = middle;
@@ -232,6 +255,23 @@ pub fn theme_palette(id:ThemeId)->ThemePalette{let d=DEFINITIONS.iter().find(|x|
    for index in 0..8 {
     assert!(contrast(palette.chart_color(index), palette.panel) >= 3.0,
       "{} chart series {} contrast", palette.name, index);
+   }
+  }
+ }
+ #[test]
+ fn badge_text_remains_legible_on_tinted_normal_and_raised_panels() {
+  for id in ThemeId::ALL {
+   let palette = theme_palette(id);
+   for accent in [palette.blue, palette.cyan, palette.green, palette.amber, palette.purple, palette.red] {
+    let foreground = palette.readable_tag_accent(accent);
+    for surface in [palette.panel, palette.panel_hi] {
+     let tinted = mix_towards(surface, accent, 25.0 / 255.0);
+     assert!(
+      contrast(foreground, tinted) >= 4.5,
+      "{} badge text contrast",
+      palette.name,
+     );
+    }
    }
   }
  }

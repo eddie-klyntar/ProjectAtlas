@@ -1398,7 +1398,7 @@ fn bar_row(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:&str,p:f32,c:Color32){ui.ho
 fn detail_row(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str){ui.horizontal(|ui|{ui.label(RichText::new(l).size(9.5).color(t.muted));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.5).color(t.text));});});ui.add_space(5.0);}
 fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){Frame::new().fill(t.panel_hi).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(t.readable_accent(a,t.panel_hi)));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(7.0);}
 fn tag(ui: &mut egui::Ui, label: &str, accent: Color32, theme: &ThemePalette) {
-    let foreground = theme.readable_accent(accent, theme.panel);
+    let foreground = theme.readable_tag_accent(accent);
     Frame::new()
         .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 25))
         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 100)))
