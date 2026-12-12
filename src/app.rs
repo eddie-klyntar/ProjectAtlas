@@ -70,11 +70,12 @@ impl ProjectAtlasApp {
         let config = load_config();
         let theme = theme_palette(config.theme);
         let snapshot = load_snapshot();
+        let page = if config.welcome_completed { Page::Overview } else { Page::Welcome };
         Self {
             config,
             theme,
             snapshot,
-            page: Page::Overview,
+            page,
             search: String::new(),
             new_root: String::new(),
             status: "Ready · Add a scan root to begin".to_owned(),
@@ -87,6 +88,16 @@ impl ProjectAtlasApp {
             show_drive_scan_warning: false,
             force_full_reanalysis: false,
         }
+    }
+
+    fn complete_welcome(&mut self, destination: Page) {
+        self.config.welcome_completed = true;
+        save_config(&self.config);
+        self.page = destination;
+        self.status = match destination {
+            Page::Settings => "Welcome guide complete · configure your scan roots.".to_owned(),
+            _ => "Welcome guide complete · your workspace is ready to explore.".to_owned(),
+        };
     }
 
     fn add_root(&mut self, path: PathBuf) {
@@ -274,6 +285,7 @@ impl ProjectAtlasApp {
                 ui.add_space(18.0);
                 ui.label(RichText::new("INFORMATION").size(9.0).strong().color(theme.muted));
                 ui.add_space(7.0);
+                self.nav_item(ui, Page::Welcome, "⌂", "Getting Started");
                 self.nav_item(ui, Page::WhatsNew, "✦", "What's New");
                 self.nav_item(ui, Page::About, "ⓘ", "About ProjectAtlas");
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -346,6 +358,7 @@ impl eframe::App for ProjectAtlasApp {
                     .max_height(scroll_height)
                     .show(ui, |ui| {
                         match self.page {
+                            Page::Welcome => self.render_welcome(ui),
                             Page::Overview => self.render_overview(ui),
                             Page::Projects => self.render_projects(ui),
                             Page::Languages => self.render_languages(ui),
@@ -636,6 +649,100 @@ finally in one view.").size(27.0).strong().color(theme.text));
             ui.add_space(4.0);
             ui.label(RichText::new(r"Tip: add D:\Projects or D:\Development instead of D:\ when possible.").size(10.0).color(theme.muted));
         });
+    }
+
+    fn render_welcome(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme;
+        let mut destination = None;
+
+        panel(ui, &theme, "WELCOME TO PROJECTATLAS",
+            "A local-first observatory for the software you build", |ui| {
+            ui.columns(2, |columns| {
+                columns[0].vertical(|ui| {
+                    ui.add_space(5.0);
+                    ui.label(RichText::new("Your development world.\nOne clear view.")
+                        .size(29.0).strong().color(theme.text));
+                    ui.add_space(9.0);
+                    ui.label(RichText::new(
+                        "ProjectAtlas maps the projects inside folders you choose. It brings project discovery, languages, frameworks, dependencies and Git repositories into one desktop workspace."
+                    ).size(12.0).color(theme.muted));
+                    ui.add_space(15.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let configure = egui::Button::new(
+                            RichText::new("Configure scan folders").strong()
+                                .color(theme.accent_text(theme.blue)))
+                            .fill(theme.blue).corner_radius(CornerRadius::same(8))
+                            .min_size(Vec2::new(175.0, 36.0));
+                        if ui.add(configure).clicked() { destination = Some(Page::Settings); }
+                        let explore = egui::Button::new(
+                            RichText::new("Explore workspace").color(theme.text))
+                            .fill(theme.panel_hi).stroke(Stroke::new(1.0, theme.border))
+                            .corner_radius(CornerRadius::same(8))
+                            .min_size(Vec2::new(155.0, 36.0));
+                        if ui.add(explore).clicked() { destination = Some(Page::Overview); }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(
+                        "Reopen this guide at any time from Getting Started in the sidebar."
+                    ).size(9.5).color(theme.muted));
+                });
+                columns[1].vertical(|ui| {
+                    definition_card(ui, &theme, "01  ·  SELECT YOUR ROOTS",
+                        "Choose focused development folders such as Projects or Development. ProjectAtlas only inspects locations you explicitly enable.", theme.cyan);
+                    definition_card(ui, &theme, "02  ·  DISCOVER YOUR PROJECTS",
+                        "Recognise applications, libraries, game projects, nested workspaces and script collections from project files and manifests.", theme.blue);
+                    definition_card(ui, &theme, "03  ·  UNDERSTAND THE STACK",
+                        "Review language presence, code volume, frameworks, technologies, direct dependencies and Git repositories.", theme.purple);
+                });
+            });
+        });
+
+        ui.add_space(12.0);
+        ui.columns(2, |columns| {
+            panel(&mut columns[0], &theme, "SAFE BY DESIGN",
+                "Your files stay under your control", |ui| {
+                definition_card(ui, &theme, "READ-ONLY SCANNING",
+                    "ProjectAtlas inventories recognised source and project files. It does not edit, move or delete your work.", theme.green);
+                definition_card(ui, &theme, "FOCUSED SCAN SCOPE",
+                    "Prefer a few development folders over an entire drive. Broad drive roots require an extra confirmation.", theme.amber);
+                definition_card(ui, &theme, "LOCAL DATA",
+                    "Configuration and scan snapshots are stored locally. No network connection is required to scan.", theme.cyan);
+            });
+            panel(&mut columns[1], &theme, "YOUR WORKSPACE RIGHT NOW",
+                "Your saved setup is preserved across this update", |ui| {
+                let enabled_roots = self.config.roots.iter().filter(|root| root.enabled).count();
+                ui.label(RichText::new(format!(
+                    "{} saved scan root{} · {} enabled",
+                    self.config.roots.len(),
+                    if self.config.roots.len() == 1 { "" } else { "s" },
+                    enabled_roots,
+                )).size(11.0).strong().color(theme.text));
+                if self.config.roots.is_empty() {
+                    empty_hint(ui, &theme, "No scan folders have been added yet. Start by choosing a focused development directory.");
+                } else {
+                    for root in &self.config.roots {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(if root.enabled { "●" } else { "○" })
+                                .color(if root.enabled { theme.green } else { theme.muted }));
+                            ui.label(RichText::new(root.path.display().to_string())
+                                .size(9.5).color(theme.text));
+                        });
+                    }
+                }
+                ui.separator();
+                if let Some(snapshot) = &self.snapshot {
+                    detail_row(ui, &theme, "Saved projects", &snapshot.projects.len().to_string());
+                    detail_row(ui, &theme, "Recognised languages", &snapshot.languages.len().to_string());
+                    detail_row(ui, &theme, "Indexed source files", &format_number(snapshot.total_files as u64));
+                } else {
+                    empty_hint(ui, &theme, "Your first Overview appears after a successful scan.");
+                }
+            });
+        });
+
+        if let Some(page) = destination {
+            self.complete_welcome(page);
+        }
     }
 
     fn render_projects(&mut self, ui: &mut egui::Ui) {
@@ -989,15 +1096,22 @@ finally in one view.").size(27.0).strong().color(theme.text));
         let mut theme = self.theme;
         let current_theme = self.config.theme;
         let mut selected_theme = None;
-        panel(ui, &theme, "APPEARANCE THEMES", "Choose one of 25 independent light and dark colour systems", |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("ACTIVE THEME  ·  {}", theme.name)).size(10.0).strong().color(theme.cyan));
-                ui.label(RichText::new("Changes apply immediately and are saved locally.").size(9.0).color(theme.muted));
-            });
-            ui.add_space(9.0);
+        panel(ui, &theme, "APPEARANCE THEMES", "Choose from 25 complete, independent light and dark colour systems", |ui| {
             ui.horizontal_wrapped(|ui| {
-                for theme_id in ThemeId::ALL {
-                    if theme_card(ui, theme_id, current_theme) { selected_theme = Some(theme_id); }
+                ui.label(RichText::new(format!("ACTIVE THEME  ·  {}", theme.name)).size(10.0).strong().color(theme.cyan));
+                ui.label(RichText::new("Select a card to preview and save it immediately.").size(9.0).color(theme.muted));
+            });
+            ui.add_space(10.0);
+            let column_count = theme_grid_columns(ui.available_width());
+            ui.columns(column_count, |columns| {
+                for (index, theme_id) in ThemeId::ALL.iter().copied().enumerate() {
+                    let column_index = index % column_count;
+                    columns[column_index].vertical(|column_ui| {
+                        if theme_card(column_ui, theme_id, current_theme) {
+                            selected_theme = Some(theme_id);
+                        }
+                        column_ui.add_space(8.0);
+                    });
                 }
             });
         });
@@ -1223,7 +1337,45 @@ fn open_project_folder(path: &Path) -> std::io::Result<()> {
 struct BTreeCounter(std::collections::BTreeMap<String, usize>);
 
 fn panel<R>(ui:&mut egui::Ui,t:&ThemePalette,title:&str,subtitle:&str,add:impl FnOnce(&mut egui::Ui)->R)->R{Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(15)).show(ui,|ui|{ui.horizontal(|ui|{ui.label(RichText::new("◆").size(7.5).color(t.cyan));ui.label(RichText::new(title).size(11.5).strong().color(t.text));});ui.label(RichText::new(subtitle).size(9.5).color(t.muted));ui.add_space(10.0);add(ui)}).inner}
-fn theme_card(ui:&mut egui::Ui,id:ThemeId,selected:ThemeId)->bool{let p=theme_palette(id);let active=id==selected;let f=Frame::new().fill(p.panel).stroke(Stroke::new(if active{2.0}else{1.0},if active{p.cyan}else{p.border})).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(8));let r=f.show(ui,|ui|{ui.set_min_width(132.0);ui.set_min_height(62.0);ui.horizontal(|ui|{ui.label(RichText::new(p.name).size(10.0).strong().color(p.text));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(if p.is_dark{"DARK"}else{"LIGHT"}).size(7.0).strong().color(p.muted));});});ui.add_space(5.0);ui.horizontal(|ui|{for c in [p.background,p.panel_hi,p.cyan,p.blue]{let(x,_)=ui.allocate_exact_size(Vec2::new(25.0,7.0),egui::Sense::hover());ui.painter().rect_filled(x,CornerRadius::same(2),c);}});ui.add_space(4.0);ui.label(RichText::new(p.description).size(7.5).color(p.muted));});ui.interact(r.response.rect,ui.scope_id().with(id),egui::Sense::click()).on_hover_text(format!("{} · {}",p.name,p.description)).clicked()}
+fn theme_card(ui: &mut egui::Ui, id: ThemeId, selected: ThemeId) -> bool {
+    let palette = theme_palette(id);
+    let active = id == selected;
+    let inner_width = (ui.available_width() - 18.0).max(120.0);
+    let frame = Frame::new()
+        .fill(palette.panel)
+        .stroke(Stroke::new(if active { 2.0 } else { 1.0 },
+            if active { palette.cyan } else { palette.border }))
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(egui::Margin::same(8));
+    let response = frame.show(ui, |ui| {
+        ui.set_width(inner_width);
+        ui.set_min_height(70.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(palette.name).size(11.5).strong().color(palette.text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(if palette.is_dark { "DARK" } else { "LIGHT" })
+                    .size(8.0).strong().color(palette.muted));
+            });
+        });
+        ui.add_space(5.0);
+        ui.horizontal(|ui| {
+            for color in [palette.background, palette.panel_hi, palette.cyan,
+                palette.blue, palette.green] {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(29.0, 8.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, CornerRadius::same(2), color);
+            }
+        });
+        ui.add_space(5.0);
+        ui.label(RichText::new(palette.description).size(8.5).color(palette.muted));
+    });
+    ui.interact(response.response.rect, ui.scope_id().with(id), egui::Sense::click())
+        .on_hover_text(format!("{} · {}", palette.name, palette.description)).clicked()
+}
+
+fn theme_grid_columns(available_width: f32) -> usize {
+    if !available_width.is_finite() { return 2; }
+    (available_width / 232.0).floor().clamp(2.0, 5.0) as usize
+}
 fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(11)).inner_margin(egui::Margin::same(14)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(4.0);ui.label(RichText::new(v).size(30.0).strong().color(a));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
 fn language_bar(ui:&mut egui::Ui,t:&ThemePalette,l:&LanguageStat,p:f32,i:usize){let c=format!("{} project{}",l.projects_using,if l.projects_using==1{""}else{"s"});bar_row(ui,t,&l.name,&c,p,t.chart_color(i));}
 fn simple_bar(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:usize,m:f32,i:usize){bar_row(ui,t,n,&format_number(v as u64),v as f32/m.max(1.0),t.chart_color(i));}
@@ -1311,6 +1463,14 @@ pub fn configure_theme(ctx:&egui::Context,id:ThemeId){let t=theme_palette(id);le
 #[cfg(test)]
 mod project_catalogue_tests {
     use super::*;
+
+    #[test]
+    fn theme_gallery_uses_a_responsive_bounded_column_count() {
+        assert_eq!(theme_grid_columns(1_300.0), 5);
+        assert_eq!(theme_grid_columns(820.0), 3);
+        assert_eq!(theme_grid_columns(500.0), 2);
+        assert_eq!(theme_grid_columns(f32::NAN), 2);
+    }
 
     fn fixture(name: &str, path: &str, files: usize, bytes: u64, lines: usize, language: &str, modified: Option<u64>) -> ProjectInfo {
         ProjectInfo {

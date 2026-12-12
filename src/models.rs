@@ -13,6 +13,9 @@ pub struct AppConfig {
     pub roots: Vec<ScanRoot>,
     #[serde(default)]
     pub theme: ThemeId,
+    /// Whether the initial welcome guide has been completed. Older configs default to false.
+    #[serde(default)]
+    pub welcome_completed: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -158,6 +161,7 @@ pub enum Page {
     Frameworks,
     Repositories,
     Settings,
+    Welcome,
     WhatsNew,
     About,
 }
@@ -171,6 +175,7 @@ impl Page {
             Self::Frameworks => "Frameworks",
             Self::Repositories => "Repositories",
             Self::Settings => "Scan settings",
+            Self::Welcome => "Getting Started",
             Self::WhatsNew => "What's New",
             Self::About => "About ProjectAtlas",
         }
@@ -184,13 +189,38 @@ impl Page {
             Self::Frameworks => "Frameworks and tools identified from project manifests.",
             Self::Repositories => "Git repositories found inside your scan roots.",
             Self::Settings => "Choose the folders ProjectAtlas is allowed to inspect.",
+            Self::Welcome => "A guided introduction to scanning and understanding your workspace.",
             Self::WhatsNew => "Release history, improvements and fixes.",
             Self::About => "Project details, credits, dependencies and licensing.",
         }
     }
 }
 
-#[cfg(test)]mod app_config_tests{use super::*;
- #[test]fn config_without_theme_defaults_carbon(){let c:AppConfig=serde_json::from_str(r#"{"roots":[]}"#).unwrap();assert_eq!(c.theme,ThemeId::CarbonNight);}
- #[test]fn theme_choice_persists(){let c=AppConfig{roots:Vec::new(),theme:ThemeId::HighContrastLight};let j=serde_json::to_string(&c).unwrap();assert_eq!(serde_json::from_str::<AppConfig>(&j).unwrap().theme,ThemeId::HighContrastLight);}
+#[cfg(test)]
+mod app_config_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_config_defaults_theme_and_welcome_state_without_losing_roots() {
+        let config: AppConfig = serde_json::from_str(
+            r#"{"roots":[{"path":"D:/Development","enabled":true}]}"#,
+        ).unwrap();
+        assert_eq!(config.theme, ThemeId::CarbonNight);
+        assert!(!config.welcome_completed);
+        assert_eq!(config.roots.len(), 1);
+        assert!(config.roots[0].enabled);
+    }
+
+    #[test]
+    fn theme_choice_and_welcome_completion_persist() {
+        let config = AppConfig {
+            roots: Vec::new(),
+            theme: ThemeId::HighContrastLight,
+            welcome_completed: true,
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let restored: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.theme, ThemeId::HighContrastLight);
+        assert!(restored.welcome_completed);
+    }
 }
