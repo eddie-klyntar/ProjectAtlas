@@ -264,7 +264,7 @@ impl ProjectAtlasApp {
             .frame(Frame::new().fill(theme.sidebar).inner_margin(egui::Margin::same(18)))
             .show(parent_ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("◈").size(27.0).color(theme.cyan).strong());
+                    ui.label(RichText::new("◈").size(27.0).color(theme.readable_accent(theme.cyan, theme.sidebar)).strong());
                     ui.vertical(|ui| {
                         ui.label(RichText::new("PROJECTATLAS").size(16.0).strong().color(theme.text));
                         ui.label(RichText::new("DEVELOPMENT OBSERVATORY").size(9.0).strong().color(theme.muted));
@@ -291,7 +291,7 @@ impl ProjectAtlasApp {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);
                     ui.label(RichText::new("LOCAL-FIRST  ·  READ-ONLY").size(8.5).color(theme.muted));
-                    ui.label(RichText::new(format!("PROJECTATLAS  {APP_VERSION}")).size(9.0).strong().color(theme.cyan));
+                    ui.label(RichText::new(format!("PROJECTATLAS  {APP_VERSION}")).size(9.0).strong().color(theme.readable_accent(theme.cyan, theme.sidebar)));
                     ui.add_space(6.0);
                     let roots = self.config.roots.iter().filter(|root| root.enabled).count();
                     let root_text = format!("{} scan root{} enabled", roots, if roots == 1 { "" } else { "s" });
@@ -312,7 +312,11 @@ impl ProjectAtlasApp {
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(glyph).size(16.0).color(if selected { theme.cyan } else { theme.muted }));
+                    ui.label(RichText::new(glyph).size(16.0).color(if selected {
+                        theme.readable_accent(theme.cyan, theme.panel_hi)
+                    } else {
+                        theme.muted
+                    }));
                     ui.label(RichText::new(label).size(13.0).strong().color(text_color));
                 });
             });
@@ -340,7 +344,7 @@ impl eframe::App for ProjectAtlasApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(RichText::new("INDEXING WORKSPACE").strong().color(theme.cyan).size(10.0));
+                                ui.label(RichText::new("INDEXING WORKSPACE").strong().color(theme.readable_accent(theme.cyan, theme.panel_hi)).size(10.0));
                                 ui.label(RichText::new(&self.status).color(theme.text).size(11.0));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(RichText::new("Live progress · no estimated percentage").color(theme.muted).size(9.0));
@@ -384,7 +388,7 @@ impl eframe::App for ProjectAtlasApp {
                     ui.add_space(6.0);
                     ui.label(RichText::new("A whole-drive scan may walk through SDKs, caches, game assets and unrelated folders. ProjectAtlas now skips common generated and dependency directories, but a drive root is still a very broad search.").size(11.0).color(theme.muted));
                     ui.add_space(8.0);
-                    ui.label(RichText::new(r"For faster results, add focused roots such as D:\Development, D:\Projects or individual workspace folders.").size(11.0).color(theme.cyan));
+                    ui.label(RichText::new(r"For faster results, add focused roots such as D:\Development, D:\Projects or individual workspace folders.").size(11.0).color(theme.readable_accent(theme.cyan, theme.panel)));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if ui.button("Use focused folders instead").clicked() { action = Some(false); }
@@ -530,7 +534,7 @@ impl ProjectAtlasApp {
                 detail_row(ui, &theme, "Unassigned source files", &snapshot.unassigned_files.to_string());
                 if let Some(error) = snapshot.errors.first() {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(truncate(error, 100)).size(9.0).color(theme.amber));
+                    ui.label(RichText::new(truncate(error, 100)).size(9.0).color(theme.readable_accent(theme.amber, theme.panel)));
                 }
             });
         });
@@ -540,13 +544,13 @@ impl ProjectAtlasApp {
             recent.sort_by_key(|project| std::cmp::Reverse(project.last_modified_unix.unwrap_or(0)));
             for project in recent.into_iter().take(5) {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("▣").color(theme.cyan));
+                    ui.label(RichText::new("▣").color(theme.readable_accent(theme.cyan, theme.panel)));
                     ui.vertical(|ui| {
                         ui.label(RichText::new(&project.name).strong().color(theme.text).size(11.0));
                         ui.label(RichText::new(project.path.display().to_string()).color(theme.muted).size(9.0));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(project.dominant_language.as_deref().unwrap_or("—")).color(theme.blue).size(10.0));
+                        ui.label(RichText::new(project.dominant_language.as_deref().unwrap_or("—")).color(theme.readable_accent(theme.blue, theme.panel)).size(10.0));
                     });
                 });
                 ui.add_space(5.0);
@@ -583,8 +587,8 @@ impl ProjectAtlasApp {
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(RichText::new(format!("{} LOC", format_number(file.code_lines as u64)))
-                                        .strong().color(theme.green).size(10.0));
-                                    tag(ui, &file.language, theme.cyan);
+                                        .strong().color(theme.readable_accent(theme.green, theme.panel)).size(10.0));
+                                    tag(ui, &file.language, theme.cyan, &theme);
                                 });
                             });
                         });
@@ -641,7 +645,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         ui.label(RichText::new(if root.enabled { "●" } else { "○" }).color(if root.enabled { theme.green } else { theme.muted }));
                         ui.label(RichText::new(root.path.display().to_string()).color(theme.text).size(11.0));
                         if is_drive_root(&root.path) {
-                            tag(ui, "WHOLE DRIVE · SLOWER", theme.amber);
+                            tag(ui, "WHOLE DRIVE · SLOWER", theme.amber, &theme);
                         }
                     });
                 }
@@ -758,7 +762,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
         sort_project_catalogue(&mut filtered, self.project_sort);
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("{} / {} PROJECTS", filtered.len(), self.snapshot.as_ref().map_or(0, |snapshot| snapshot.projects.len()))).strong().color(theme.cyan).size(10.0));
+            ui.label(RichText::new(format!("{} / {} PROJECTS", filtered.len(), self.snapshot.as_ref().map_or(0, |snapshot| snapshot.projects.len()))).strong().color(theme.readable_accent(theme.cyan, theme.background)).size(10.0));
             ui.label(RichText::new("· Search by name, path, language, framework or manifest").color(theme.muted).size(9.5));
             ui.add_space(8.0);
             egui::ComboBox::from_id_salt("project-catalogue-sort")
@@ -808,15 +812,15 @@ finally in one view.").size(27.0).strong().color(theme.text));
                                         ui.label(RichText::new(project.path.display().to_string())
                                             .color(theme.muted).size(8.0));
                                         ui.horizontal_wrapped(|ui| {
-                                            if project.is_workspace { tag(ui, "WORKSPACE", theme.amber); }
-                                            if project.workspace_root.is_some() { tag(ui, "MEMBER", theme.purple); }
-                                            if project.is_collection { tag(ui, "COLLECTION", theme.blue); }
+                                            if project.is_workspace { tag(ui, "WORKSPACE", theme.amber, &theme); }
+                                            if project.workspace_root.is_some() { tag(ui, "MEMBER", theme.purple, &theme); }
+                                            if project.is_collection { tag(ui, "COLLECTION", theme.blue, &theme); }
                                         });
                                     });
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         ui.vertical(|ui| {
                                             ui.label(RichText::new(project.dominant_language.as_deref().unwrap_or("—"))
-                                                .color(theme.blue).size(9.0).strong());
+                                                .color(theme.readable_accent(theme.blue, theme.panel)).size(9.0).strong());
                                             ui.label(RichText::new(format_bytes(project.total_bytes))
                                                 .color(theme.muted).size(8.5));
                                         });
@@ -837,11 +841,11 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 if let Some(project) = selected_project.as_ref() {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&project.name).size(18.0).strong().color(theme.text));
-                        if project.is_workspace { tag(ui, "WORKSPACE", theme.amber); }
-                        if project.workspace_root.is_some() { tag(ui, "WORKSPACE MEMBER", theme.purple); }
-                        if project.is_collection { tag(ui, "SCRIPT COLLECTION", theme.blue); }
+                        if project.is_workspace { tag(ui, "WORKSPACE", theme.amber, &theme); }
+                        if project.workspace_root.is_some() { tag(ui, "WORKSPACE MEMBER", theme.purple, &theme); }
+                        if project.is_collection { tag(ui, "SCRIPT COLLECTION", theme.blue, &theme); }
                     });
-                    ui.label(RichText::new(&project.kind).size(10.0).color(theme.cyan));
+                    ui.label(RichText::new(&project.kind).size(10.0).color(theme.readable_accent(theme.cyan, theme.panel)));
                     ui.add_space(8.0);
 
                     detail_row(ui, &theme, "Location", &project.path.display().to_string());
@@ -896,9 +900,9 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     } else {
                         for technology in &project.technologies {
                             ui.horizontal_wrapped(|ui| {
-                                tag(ui, &technology.name, theme.purple);
-                                tag(ui, &technology.category, theme.blue);
-                                tag(ui, &technology.confidence, theme.amber);
+                                tag(ui, &technology.name, theme.purple, &theme);
+                                tag(ui, &technology.category, theme.blue, &theme);
+                                tag(ui, &technology.confidence, theme.amber, &theme);
                             });
                             for evidence in technology.evidence.iter().take(3) {
                                 ui.label(RichText::new(format!("↳ {evidence}")).size(8.0).color(theme.muted));
@@ -920,7 +924,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(RichText::new(dependency.version_requirement.as_deref().unwrap_or("unspecified"))
-                                        .size(8.0).color(theme.cyan));
+                                        .size(8.0).color(theme.readable_accent(theme.cyan, theme.panel)));
                                 });
                             });
                         }
@@ -936,7 +940,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         empty_hint(ui, &theme, "No manifest or project marker was recorded.");
                     } else {
                         ui.horizontal_wrapped(|ui| {
-                            for marker in &project.markers { tag(ui, marker, theme.blue); }
+                            for marker in &project.markers { tag(ui, marker, theme.blue, &theme); }
                         });
                     }
 
@@ -947,7 +951,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                             let member_name = member.file_name().and_then(|name| name.to_str()).unwrap_or("Member");
                             let relative = member.strip_prefix(&project.path).unwrap_or(member);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("↳").color(theme.amber));
+                                ui.label(RichText::new("↳").color(theme.readable_accent(theme.amber, theme.panel)));
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(member_name).strong().color(theme.text).size(9.0));
                                     ui.label(RichText::new(relative.display().to_string()).color(theme.muted).size(8.0));
@@ -963,7 +967,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     } else {
                         for reason in project.discovery_reasons.iter().take(10) {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("•").color(theme.cyan).strong());
+                                ui.label(RichText::new("•").color(theme.readable_accent(theme.cyan, theme.panel)).strong());
                                 ui.label(RichText::new(reason).size(8.5).color(theme.muted));
                             });
                         }
@@ -981,7 +985,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(RichText::new(format!("{} LOC", format_number(file.code_lines as u64)))
-                                        .color(theme.cyan).size(8.5));
+                                        .color(theme.readable_accent(theme.cyan, theme.panel)).size(8.5));
                                 });
                             });
                         }
@@ -1057,7 +1061,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
             if snapshot.framework_counts.is_empty() { empty_hint(ui, &theme, "No supported framework signatures were found in this scan."); }
             for (name, count) in &snapshot.framework_counts {
                 ui.horizontal(|ui| {
-                    tag(ui, name, theme.purple);
+                    tag(ui, name, theme.purple, &theme);
                     ui.label(RichText::new(format!("{count} project{}", if *count == 1 { "" } else { "s" })).color(theme.text).size(11.0));
                 });
                 ui.add_space(5.0);
@@ -1080,7 +1084,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
             if repositories.is_empty() { empty_hint(ui, &theme, "No Git repositories found inside the discovered project roots."); }
             for (root, projects) in repositories {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("⑂").size(17.0).color(theme.green));
+                    ui.label(RichText::new("⑂").size(17.0).color(theme.readable_accent(theme.green, theme.panel)));
                     ui.vertical(|ui| {
                         ui.label(RichText::new(root.file_name().and_then(|s| s.to_str()).unwrap_or("Repository")).strong().color(theme.text).size(11.0));
                         ui.label(RichText::new(root.display().to_string()).size(9.0).color(theme.muted));
@@ -1098,7 +1102,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
         let mut selected_theme = None;
         panel(ui, &theme, "APPEARANCE THEMES", "Choose from 25 complete, independent light and dark colour systems", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("ACTIVE THEME  ·  {}", theme.name)).size(10.0).strong().color(theme.cyan));
+                ui.label(RichText::new(format!("ACTIVE THEME  ·  {}", theme.name)).size(10.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
                 ui.label(RichText::new("Select a card to preview and save it immediately.").size(9.0).color(theme.muted));
             });
             ui.add_space(10.0);
@@ -1145,7 +1149,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                         ui.label(RichText::new(root.path.display().to_string()).color(theme.text).size(10.5));
                         ui.label(RichText::new(if root.path.is_dir() { "Directory available" } else { "Directory not found" }).color(if root.path.is_dir() { theme.green } else { theme.red }).size(9.5));
                     });
-                    if is_drive_root(&root.path) { tag(ui, "WHOLE DRIVE · CONFIRM BEFORE SCAN", theme.amber); }
+                    if is_drive_root(&root.path) { tag(ui, "WHOLE DRIVE · CONFIRM BEFORE SCAN", theme.amber, &theme); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("Remove").clicked() { remove_index = Some(index); }
                     });
@@ -1186,9 +1190,9 @@ finally in one view.").size(27.0).strong().color(theme.text));
         for (index, release) in RELEASE_HISTORY.iter().enumerate() {
             panel(ui, &theme, release.title, release.subtitle, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(release.version).size(18.0).strong().color(theme.cyan));
+                    ui.label(RichText::new(release.version).size(18.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
                     if index == 0 {
-                        tag(ui, "CURRENT BUILD", theme.green);
+                        tag(ui, "CURRENT BUILD", theme.green, &theme);
                     }
                 });
                 ui.add_space(5.0);
@@ -1196,7 +1200,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 ui.add_space(8.0);
                 for change in release.changes {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("•").color(theme.cyan).strong());
+                        ui.label(RichText::new("•").color(theme.readable_accent(theme.cyan, theme.panel)).strong());
                         ui.label(RichText::new(*change).size(9.5).color(theme.muted));
                     });
                     ui.add_space(4.0);
@@ -1226,13 +1230,13 @@ finally in one view.").size(27.0).strong().color(theme.text));
                 ui.hyperlink_to("Project licence · MIT", "https://github.com/eddie-klyntar/ProjectAtlas/blob/main/LICENSE");
             });
             panel(&mut columns[1], &theme, "CREDITS & ACKNOWLEDGEMENTS", "People and tools behind this project", |ui| {
-                ui.label(RichText::new("Aryan").size(13.0).strong().color(theme.cyan));
+                ui.label(RichText::new("Aryan").size(13.0).strong().color(theme.readable_accent(theme.cyan, theme.panel)));
                 ui.label(RichText::new("Project creator · concept, product direction, requirements, prioritisation, hands-on testing and final decisions.").size(9.5).color(theme.muted));
                 ui.add_space(12.0);
                 ui.hyperlink_to("ChatGPT · OpenAI", "https://openai.com/chatgpt/");
                 ui.label(RichText::new("AI-assisted development collaborator · brainstorming, architecture discussions, code drafting, debugging support and test planning.").size(9.5).color(theme.muted));
                 ui.add_space(12.0);
-                ui.label(RichText::new("Open-source maintainers").size(13.0).strong().color(theme.green));
+                ui.label(RichText::new("Open-source maintainers").size(13.0).strong().color(theme.readable_accent(theme.green, theme.panel)));
                 ui.label(RichText::new("Thanks to the authors and maintainers of the Rust crates and wider open-source projects listed below. ProjectAtlas depends on their work rather than reimplementing those foundations.").size(9.5).color(theme.muted));
                 ui.add_space(10.0);
                 ui.label(RichText::new("Project direction, source review, release decisions and validation remain with the project creator. ChatGPT is credited as an AI tool, not as a human author or rights holder.").size(9.0).color(theme.muted).italics());
@@ -1245,7 +1249,7 @@ finally in one view.").size(27.0).strong().color(theme.text));
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.hyperlink_to(dependency.name, dependency.url);
-                            ui.label(RichText::new(dependency.version).size(9.0).color(theme.cyan).monospace());
+                            ui.label(RichText::new(dependency.version).size(9.0).color(theme.readable_accent(theme.cyan, theme.panel)).monospace());
                         });
                         ui.label(RichText::new(dependency.purpose).size(9.0).color(theme.muted));
                     });
@@ -1376,13 +1380,23 @@ fn theme_grid_columns(available_width: f32) -> usize {
     if !available_width.is_finite() { return 2; }
     (available_width / 232.0).floor().clamp(2.0, 5.0) as usize
 }
-fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(11)).inner_margin(egui::Margin::same(14)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(4.0);ui.label(RichText::new(v).size(30.0).strong().color(a));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
+fn metric_card(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str,h:&str,a:Color32){Frame::new().fill(t.panel).stroke(Stroke::new(1.0,t.border)).corner_radius(CornerRadius::same(11)).inner_margin(egui::Margin::same(14)).show(ui,|ui|{ui.set_min_width(158.0);ui.label(RichText::new(l).size(10.0).strong().color(t.muted));ui.add_space(4.0);ui.label(RichText::new(v).size(30.0).strong().color(t.readable_accent(a,t.panel)));ui.label(RichText::new(h).size(8.5).color(t.muted));});}
 fn language_bar(ui:&mut egui::Ui,t:&ThemePalette,l:&LanguageStat,p:f32,i:usize){let c=format!("{} project{}",l.projects_using,if l.projects_using==1{""}else{"s"});bar_row(ui,t,&l.name,&c,p,t.chart_color(i));}
 fn simple_bar(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:usize,m:f32,i:usize){bar_row(ui,t,n,&format_number(v as u64),v as f32/m.max(1.0),t.chart_color(i));}
 fn bar_row(ui:&mut egui::Ui,t:&ThemePalette,n:&str,v:&str,p:f32,c:Color32){ui.horizontal(|ui|{ui.set_width(ui.available_width());ui.vertical(|ui|{ui.horizontal(|ui|{ui.label(RichText::new(n).size(10.5).strong().color(t.text));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.0).color(t.muted));});});ui.add(egui::ProgressBar::new(p.clamp(0.0,1.0)).fill(c).desired_height(7.0));});});ui.add_space(5.0);}
 fn detail_row(ui:&mut egui::Ui,t:&ThemePalette,l:&str,v:&str){ui.horizontal(|ui|{ui.label(RichText::new(l).size(9.5).color(t.muted));ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.label(RichText::new(v).size(9.5).color(t.text));});});ui.add_space(5.0);}
-fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){Frame::new().fill(t.panel_hi).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(a));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(7.0);}
-fn tag(ui:&mut egui::Ui,l:&str,c:Color32){Frame::new().fill(Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),25)).stroke(Stroke::new(1.0,Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),100))).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::symmetric(7,4)).show(ui,|ui|{ui.label(RichText::new(l).size(9.0).strong().color(c));});}
+fn definition_card(ui:&mut egui::Ui,t:&ThemePalette,title:&str,b:&str,a:Color32){Frame::new().fill(t.panel_hi).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui,|ui|{ui.label(RichText::new(title).size(9.0).strong().color(t.readable_accent(a,t.panel_hi)));ui.label(RichText::new(b).size(9.5).color(t.muted));});ui.add_space(7.0);}
+fn tag(ui: &mut egui::Ui, label: &str, accent: Color32, theme: &ThemePalette) {
+    let foreground = theme.readable_accent(accent, theme.panel);
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 25))
+        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 100)))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(7, 4))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(9.0).strong().color(foreground));
+        });
+}
 fn empty_hint(ui:&mut egui::Ui,t:&ThemePalette,m:&str){ui.label(RichText::new(m).size(10.0).color(t.muted).italics());}
 
 fn is_drive_root(path: &std::path::Path) -> bool {

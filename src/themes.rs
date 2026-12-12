@@ -66,7 +66,12 @@ pub struct ThemePalette{
 }
 impl ThemePalette {
     pub fn chart_color(self, index: usize) -> Color32 {
-        self.chart_colors[index % self.chart_colors.len()]
+        ensure_contrast(self.chart_colors[index % self.chart_colors.len()], self.panel, 3.0)
+    }
+
+    /// Returns an accent shade that remains readable when used as small text on a surface.
+    pub fn readable_accent(self, accent: Color32, surface: Color32) -> Color32 {
+        ensure_contrast(accent, surface, 4.5)
     }
 
     /// Picks black or white label text according to the accent's actual luminance.
@@ -91,6 +96,50 @@ impl ThemePalette {
         }
     }
 }
+fn luminance(color: Color32) -> f64 {
+    let channel = |value: u8| {
+        let value = value as f64 / 255.0;
+        if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+fn contrast_ratio(foreground: Color32, background: Color32) -> f64 {
+    let (a, b) = (luminance(foreground), luminance(background));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn mix_towards(color: Color32, target: Color32, amount: f64) -> Color32 {
+    let mix = |from: u8, to: u8| {
+        (from as f64 + (to as f64 - from as f64) * amount)
+            .round().clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(mix(color.r(), target.r()), mix(color.g(), target.g()), mix(color.b(), target.b()))
+}
+
+fn ensure_contrast(foreground: Color32, background: Color32, minimum: f64) -> Color32 {
+    if contrast_ratio(foreground, background) >= minimum { return foreground; }
+    let mut best: Option<(f64, Color32)> = None;
+    for target in [Color32::BLACK, Color32::WHITE] {
+        if contrast_ratio(target, background) < minimum { continue; }
+        let mut low = 0.0;
+        let mut high = 1.0;
+        for _ in 0..24 {
+            let middle = (low + high) / 2.0;
+            if contrast_ratio(mix_towards(foreground, target, middle), background) >= minimum {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        let candidate = mix_towards(foreground, target, high);
+        if best.is_none_or(|(best_amount, _)| high < best_amount) {
+            best = Some((high, candidate));
+        }
+    }
+    best.map(|(_, color)| color).unwrap_or(Color32::WHITE)
+}
+
 #[derive(Clone,Copy)]struct ThemeDefinition{id:ThemeId,name:&'static str,description:&'static str,is_dark:bool,colors:[u32;18]}
 const DEFINITIONS:[ThemeDefinition;25]=[
  ThemeDefinition{id:ThemeId::CarbonNight,name:"Carbon Night",description:"Graphite surfaces, off-white text and electric teal.",is_dark:true,colors:[0x0B101A,0x0F1724,0x162030,0x1F2D41,0x303F55,0xE6EDF7,0xA9B8CC,0x57A4FF,0x3ACCD0,0x51C599,0xEBB15B,0xAA84FF,0xEB6F7B,0x080C13,0x29394E,0x274B70,0x72BAE8,0xD28BC0]},
@@ -168,6 +217,22 @@ pub fn theme_palette(id:ThemeId)->ThemePalette{let d=DEFINITIONS.iter().find(|x|
    let palette=theme_palette(id);
    assert!(contrast(palette.accent_text(palette.blue),palette.blue)>=4.5,"{} primary-button text",palette.name);
    assert!(contrast(palette.accent_text(palette.red),palette.red)>=4.5,"{} danger-button text",palette.name);
+  }
+ }
+ #[test]
+ fn semantic_accent_text_and_chart_series_meet_surface_contrast_floors() {
+  for id in ThemeId::ALL {
+   let palette = theme_palette(id);
+   for accent in [palette.blue, palette.cyan, palette.green, palette.amber, palette.purple, palette.red] {
+    for surface in [palette.background, palette.sidebar, palette.panel, palette.panel_hi] {
+     let readable = palette.readable_accent(accent, surface);
+     assert!(contrast(readable, surface) >= 4.5, "{} accent text contrast", palette.name);
+    }
+   }
+   for index in 0..8 {
+    assert!(contrast(palette.chart_color(index), palette.panel) >= 3.0,
+      "{} chart series {} contrast", palette.name, index);
+   }
   }
  }
  #[test]fn ids_round_trip_in_json(){for id in ThemeId::ALL{let j=serde_json::to_string(&id).unwrap();assert_eq!(serde_json::from_str::<ThemeId>(&j).unwrap(),id);}}

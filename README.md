@@ -158,6 +158,7 @@ The dashboard must become more informative and visually compelling, not merely m
 - Added a first-launch Getting Started page with guided scan-root, project-discovery, metrics, read-only and local-data explanations; it is available again from the sidebar.
 - Applied the active palette across navigation, panels, cards, status indicators, dialogs, tags, project details and chart colours.
 - Added catalogue, JSON round-trip, legacy-configuration and text-contrast regression tests.
+- Adjusted small semantic accent text and chart series dynamically to retain readable contrast across the light and dark palettes.
 - The gallery uses a responsive two-to-five-column layout and bounded preview cards. The first-run guide is part of this milestone; its completion flag is backward-compatible with older config files.
 - The existing dashboard composition, scanner and scan snapshot format remain unchanged; the Getting Started link is a small addition to the existing sidebar.
 
